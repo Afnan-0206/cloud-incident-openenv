@@ -1,13 +1,15 @@
-name: cloud-incident-response
-description: Simulates cloud system failures and recovery
+name: cloud-incident-simulator
+description: Production-grade cloud operator training simulator evaluating complex diagnostic logic and system recovery.
 
 actions:
-  - restart_service
-  - scale_up
+  - action_type
+  - target
 
 observations:
   - cpu
   - memory
   - service_status
+  - active_incidents
+  - diagnosed
 
 reward_range: [0.0, 1.0]

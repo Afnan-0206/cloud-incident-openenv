@@ -4,42 +4,51 @@ emoji: 🚀
 colorFrom: indigo
 colorTo: purple
 sdk: docker
+app_port: 7860
 ---
 
-# Cloud Incident Response Simulator
+# 🚀 CloudOps Incident Simulator (OpenEnv Hackathon)
 
-## Overview
-An interactive AI-inspired environment that simulates cloud incidents and evaluates user responses.
+This project is a high-fidelity, real-world Cloud Incident Simulator built for the **Meta × HuggingFace OpenEnv Hackathon**. It challenges AI agents and human operators to execute correct sequential reasoning to resolve cascading cloud infrastructure failures.
 
-## Features
-- Real-world scenarios (CPU, Disk, Network)
-- Interactive UI
-- Intelligent scoring system
-- Instant feedback
+## 🎯 Key Features
 
-## How to Use
-1. Click "Generate Incident"
-2. Enter your response
-3. Click "Evaluate"
-4. Get score and feedback
-# Cloud Incident Response OpenEnv
+- **Stateful Environment**: Emulates live changing metrics like CPU thresholds and Memory leaks.
+- **Complex Sequential Logic Evaluation**: Hard tasks penalize incorrect action ordering (e.g. attempting to restart a load-balanced service before diagnosing and scaling CPU).
+- **Comprehensive API & UI Front-ends**: Supports standard OpenEnv API interactions while rendering a gorgeous Web UI with Timeline simulations.
+- **AI Agent Simulation Mode**: Built-in deterministic baseline solving scenarios progressively.
 
-## Description
-Simulates real-world cloud system failures and recovery.
+## ⚙️ Environment Specification
 
-## Actions
-- restart_service
-- scale_up
+### Observation Space
+The environment emits a full state JSON on every step.
+- `cpu` (int): 0-100 threshold
+- `memory` (int): 0-100 threshold
+- `service_status` (string): healthy | slow | down
+- `active_incidents` (int): Active incident tracker
+- `diagnosed` (bool): Tracking state of triage
 
-## Observations
-- cpu usage
-- memory usage
-- service status
+### Action Space
+Agents submit multi-string commands parsed locally:
+- **Action Type**: string (diagnose, scale, restart, clear)
+- **Target**: string (cpu, service, memory, system)
 
-## Tasks
-- Easy: Fix service
-- Medium: Reduce CPU
-- Hard: Optimize full system
+### Reward Mechanics
+- Actions are graded immediately step-by-step.
+- + Reward for correct mitigations in right order.
+- - Penalty for out-of-order execution, ineffective commands, or harming healthy systems.
+- 0.0 – 1.0 Final normalized scoring bound.
 
-## Setup
-Run using Hugging Face Spaces
+## 💻 Running the Baseline
+Provide an `OPENENV_API_KEY` and run the simulation agent.
+```bash
+python baseline.py
+```
+
+## 🚀 Running the Web Simulator
+Leverages Docker/Uvicorn to mount.
+```bash
+docker build -t cloudenv .
+docker run -p 7860:7860 cloudenv
+```
+Access at `http://localhost:7860` to view the Timeline simulator.
