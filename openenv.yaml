@@ -1,0 +1,13 @@
+name: cloud-incident-response
+description: Simulates cloud system failures and recovery
+
+actions:
+  - restart_service
+  - scale_up
+
+observations:
+  - cpu
+  - memory
+  - service_status
+
+reward_range: [0.0, 1.0]
