@@ -1,8 +1,8 @@
 ﻿---
 title: Cloud Incident Response Simulator
 emoji: 🚀
-colorFrom: indigo
-colorTo: purple
+colorFrom: blue
+colorTo: green
 sdk: docker
 app_port: 7860
 ---
