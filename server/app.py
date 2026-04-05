@@ -195,3 +195,10 @@ def get_leaderboard():
 
     sorted_board = sorted(best_scores.values(), key=lambda x: x["score"], reverse=True)
     return {"leaderboard": sorted_board[:5]}
+
+def main():
+    import uvicorn
+    uvicorn.run('server.app:app', host='0.0.0.0', port=7860)
+
+if __name__ == '__main__':
+    main()
