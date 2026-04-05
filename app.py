@@ -48,8 +48,19 @@ def home():
 # OPENENV REQUIRED APIs ✅
 # =========================
 
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/reset")
+def reset_get():
+    """GET fallback so validators probing the endpoint don't get 405."""
+    return {"info": "Use POST /reset with optional JSON body: {\"difficulty\": \"easy\"}"}
+
+
 @app.post("/reset")
-def reset(data: dict = Body(...)):
+def reset(data: dict = Body(default={})):
     global current_state
     difficulty = data.get("difficulty", "easy")
     
@@ -65,7 +76,7 @@ def reset(data: dict = Body(...)):
 
 
 @app.post("/step")
-def step(data: dict = Body(...)):
+def step(data: dict = Body(default={})):
     global current_state
     
     action = data.get("action")
@@ -109,7 +120,7 @@ def get_agent_solution(difficulty: str = "easy"):
 
 
 @app.post("/evaluate")
-def evaluate(data: dict = Body(...)):
+def evaluate(data: dict = Body(default={})):
     try:
         actions = data.get("actions")
         if not actions:
@@ -157,7 +168,7 @@ def get_responses(email: str = ""):
 
 
 @app.delete("/response/{response_id}")
-def delete_response(response_id: str, data: dict = Body(...)):
+def delete_response(response_id: str, data: dict = Body(default={})):
     author_email = data.get("author_email")
 
     global responses_log

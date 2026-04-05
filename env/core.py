@@ -1,199 +1,175 @@
 """
-core.py — Cloud Incident Response Environment.
+env/core.py — OpenEnv-compliant CloudEnv.
 
-Implements the OpenEnv-compliant CloudEnv class with reset/step logic,
-reward shaping, dependency-aware restart validation, and step limits.
+Observation schema (server-centric, matching validate.py):
+  {
+    "servers": [
+      {"id": str, "status": "RUNNING"|"ERROR", "cpu": int, "latency": int, "dependencies": [str]}
+    ]
+  }
+
+Action schema:
+  {"command": "RESTART", "server_id": str}
+
+Reward rules:
+  Rule 1: Restart ERROR server (no blocked deps) → +2
+  Rule 2: Restarting dep unblocks waiting dependents → +3 per waiting server
+  Rule 3: Restart server whose dep is still ERROR → -2
+  Rule 4: Restart RUNNING server → -1
+  Rule 5: Invalid server_id → -2
+  Rule 6: All servers RUNNING → +10 bonus, done=True
+  Rule 7: Max 10 steps → done=True
+
+All reset() and step() calls return:
+  {"observation": {...}, "reward": float, "done": bool, "info": {...}}
 """
 
-from __future__ import annotations
+from typing import Dict, Any, List
 
-import copy
-from typing import Any
-
-from env.data import get_scenario
-
-
-# ---------------------------------------------------------------------------
-# Pydantic-style plain dataclass (no external dep needed at runtime)
-# ---------------------------------------------------------------------------
-
-class ServerState:
-    """Represents the runtime state of a single cloud server."""
-
-    __slots__ = ("id", "status", "cpu", "latency", "dependencies")
-
-    def __init__(
-        self,
-        id: str,
-        status: str,
-        cpu: int,
-        latency: int,
-        dependencies: list[str] | None = None,
-    ) -> None:
-        self.id = id
-        self.status = status  # "RUNNING" | "ERROR"
-        self.cpu = cpu
-        self.latency = latency
-        self.dependencies = dependencies or []
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "status": self.status,
-            "cpu": self.cpu,
-            "latency": self.latency,
-            "dependencies": list(self.dependencies),
-        }
-
-
-# ---------------------------------------------------------------------------
-# Environment
-# ---------------------------------------------------------------------------
+SCENARIOS = {
+    "easy": [
+        {"id": "server-1", "status": "RUNNING", "cpu": 30,  "latency": 50,  "dependencies": []},
+        {"id": "server-2", "status": "ERROR",   "cpu": 0,   "latency": 9999,"dependencies": []},
+    ],
+    "medium": [
+        {"id": "server-1", "status": "RUNNING", "cpu": 40,  "latency": 60,  "dependencies": []},
+        {"id": "server-2", "status": "ERROR",   "cpu": 0,   "latency": 9999,"dependencies": []},
+        {"id": "server-3", "status": "ERROR",   "cpu": 0,   "latency": 9999,"dependencies": ["server-2"]},
+    ],
+    "hard": [
+        {"id": "server-1", "status": "RUNNING", "cpu": 25,  "latency": 55,  "dependencies": []},
+        {"id": "server-2", "status": "ERROR",   "cpu": 0,   "latency": 9999,"dependencies": []},
+        {"id": "server-3", "status": "ERROR",   "cpu": 0,   "latency": 9999,"dependencies": ["server-2"]},
+        {"id": "server-4", "status": "ERROR",   "cpu": 0,   "latency": 9999,"dependencies": ["server-3"]},
+    ],
+}
 
 MAX_STEPS = 10
 
 
 class CloudEnv:
-    """OpenEnv-compliant cloud incident response environment."""
+    def __init__(self):
+        self._servers: List[Dict] = []
+        self._step_count: int = 0
+        self._task: str = "easy"
 
-    def __init__(self) -> None:
-        self.servers: dict[str, ServerState] = {}
-        self.current_step: int = 0
-        self.done: bool = False
-        self.total_reward: float = 0.0
-        self.scenario_name: str = ""
+    # ------------------------------------------------------------------ #
+    # Public OpenEnv API                                                   #
+    # ------------------------------------------------------------------ #
 
-    # ---- helpers ----------------------------------------------------------
-
-    def _observation(self) -> dict[str, Any]:
+    def reset(self, task: str = "easy") -> Dict[str, Any]:
+        """Re-initialise environment. Returns OpenEnv-compliant dict."""
+        import copy
+        self._task = task.lower()
+        self._servers = copy.deepcopy(SCENARIOS.get(self._task, SCENARIOS["easy"]))
+        self._step_count = 0
         return {
-            "servers": [s.to_dict() for s in self.servers.values()],
-        }
-
-    def _all_running(self) -> bool:
-        return all(s.status == "RUNNING" for s in self.servers.values())
-
-    # ---- public API -------------------------------------------------------
-
-    def reset(self, scenario: str = "easy") -> dict[str, Any]:
-        """Load a scenario and return the initial observation."""
-        self.scenario_name = scenario
-        data = get_scenario(scenario)
-
-        self.servers = {}
-        for srv in data["servers"]:
-            self.servers[srv["id"]] = ServerState(**srv)
-
-        self.current_step = 0
-        self.done = False
-        self.total_reward = 0.0
-
-        return {
-            "observation": self._observation(),
+            "observation": {"servers": self._servers},
             "reward": 0.0,
             "done": False,
-            "info": {"scenario": scenario, "description": data["description"]},
+            "info": {"task": self._task},
         }
 
-    def step(self, action: dict[str, Any]) -> dict[str, Any]:
-        """Execute one action and return the resulting observation."""
-        if self.done:
-            return {
-                "observation": self._observation(),
-                "reward": 0.0,
-                "done": True,
-                "info": {"message": "Environment is done. Call reset()."},
-            }
+    def step(self, action: Dict[str, Any]) -> Dict[str, Any]:
+        """Process one action. Returns OpenEnv-compliant dict."""
+        self._step_count += 1
+        command   = str(action.get("command", "")).upper()
+        server_id = str(action.get("server_id", ""))
 
-        self.current_step += 1
         reward = 0.0
-        info: dict[str, Any] = {}
+        info   = {"feedback": "", "correct": False}
 
-        command = action.get("command", "").upper()
-        server_id = action.get("server_id", "")
-
-        # --- Rule 5: invalid server_id -----------------------------------
-        if server_id not in self.servers:
-            reward -= 2.0
-            info["error"] = f"Invalid server_id: {server_id}"
-            self.total_reward += reward
-
-            if self.current_step >= MAX_STEPS:
-                self.done = True
-                info["message"] = "Max steps reached."
-
-            return {
-                "observation": self._observation(),
-                "reward": reward,
-                "done": self.done,
-                "info": info,
-            }
-
-        server = self.servers[server_id]
-
-        if command == "RESTART":
-            # --- Rule 4: restarting a healthy server ----------------------
-            if server.status == "RUNNING":
-                reward -= 1.0
-                info["message"] = f"{server_id} is already RUNNING."
-
-            # --- Rule 1 & 3: restarting an ERROR server -------------------
-            elif server.status == "ERROR":
-                # Check dependency order (Rule 3)
-                deps_ok = True
-                for dep_id in server.dependencies:
-                    dep = self.servers.get(dep_id)
-                    if dep and dep.status != "RUNNING":
-                        deps_ok = False
-                        break
-
-                if not deps_ok:
-                    # Rule 3: restarted before dependency is fixed
-                    reward -= 2.0
-                    info["error"] = (
-                        f"Dependency not resolved: {server_id} depends on "
-                        f"{server.dependencies} which are not all RUNNING."
-                    )
-                else:
-                    # Rule 1: correct restart
-                    server.status = "RUNNING"
-                    server.cpu = max(15, server.cpu - 60)
-                    server.latency = max(20, server.latency - 800)
-                    reward += 2.0
-                    info["message"] = f"{server_id} restarted successfully."
-
-                    # Rule 2: dependency order bonus — if this server is a
-                    # dependency of others and we fixed it first, that's good.
-                    # We award +3 when a server with dependents is fixed
-                    # before its dependents (i.e., dependents are still ERROR).
-                    has_waiting_dependents = any(
-                        server_id in s.dependencies and s.status == "ERROR"
-                        for s in self.servers.values()
-                    )
-                    if has_waiting_dependents:
-                        reward += 3.0
-                        info["dependency_bonus"] = True
+        # Rule 5: invalid server id
+        server = self._find(server_id)
+        if server is None:
+            reward = -2.0
+            info["feedback"] = f"Server '{server_id}' does not exist."
+        elif command != "RESTART":
+            reward = -1.0
+            info["feedback"] = f"Unknown command '{command}'."
         else:
-            reward -= 2.0
-            info["error"] = f"Unknown command: {command}"
+            reward, info = self._apply_restart(server)
 
-        self.total_reward += reward
-
-        # --- Rule 6: all servers running ----------------------------------
-        if self._all_running():
-            reward += 10.0
-            self.total_reward += 10.0
-            self.done = True
-            info["message"] = "All servers are RUNNING. Incident resolved!"
-
-        # --- Rule 7: max steps --------------------------------------------
-        if self.current_step >= MAX_STEPS and not self.done:
-            self.done = True
-            info["message"] = "Max steps reached."
+        done = self._is_done()
+        if done and self._all_running():
+            # Rule 6: completion bonus only if not already added in apply_restart
+            if not info.get("_bonus_added"):
+                reward += 10.0
+                info["feedback"] = (info.get("feedback", "") +
+                                    " All servers RUNNING — environment complete.").strip()
 
         return {
-            "observation": self._observation(),
-            "reward": reward,
-            "done": self.done,
+            "observation": {"servers": self._servers},
+            "reward": float(reward),
+            "done": done,
             "info": info,
         }
+
+    # ------------------------------------------------------------------ #
+    # Internal helpers                                                     #
+    # ------------------------------------------------------------------ #
+
+    def _find(self, server_id: str):
+        for s in self._servers:
+            if s["id"] == server_id:
+                return s
+        return None
+
+    def _blocked_deps(self, server: Dict) -> List[str]:
+        """Return list of dependency IDs that are still in ERROR."""
+        return [dep for dep in server["dependencies"]
+                if self._find(dep) and self._find(dep)["status"] == "ERROR"]
+
+    def _waiting_on(self, server_id: str) -> List[Dict]:
+        """Return servers that have server_id as a dependency and are in ERROR."""
+        return [s for s in self._servers
+                if server_id in s["dependencies"] and s["status"] == "ERROR"]
+
+    def _all_running(self) -> bool:
+        return all(s["status"] == "RUNNING" for s in self._servers)
+
+    def _is_done(self) -> bool:
+        return self._all_running() or self._step_count >= MAX_STEPS
+
+    def _apply_restart(self, server: Dict):
+        reward = 0.0
+        info   = {"correct": False, "_bonus_added": False}
+
+        if server["status"] == "RUNNING":
+            # Rule 4
+            reward = -1.0
+            info["feedback"] = f"{server['id']} is already RUNNING; restart penalised."
+            return reward, info
+
+        blocked = self._blocked_deps(server)
+        if blocked:
+            # Rule 3
+            reward = -2.0
+            info["feedback"] = (f"Cannot restart {server['id']} — dependencies still in ERROR: "
+                                f"{', '.join(blocked)}.")
+            return reward, info
+
+        # Rule 1: successful restart
+        server["status"] = "RUNNING"
+        server["cpu"]     = 35
+        server["latency"] = 60
+        reward += 2.0
+        info["correct"] = True
+
+        # Rule 2: bonus for each server that was waiting on this one
+        waiting = self._waiting_on(server["id"])
+        reward += 3.0 * len(waiting)
+        if waiting:
+            ids = ", ".join(s["id"] for s in waiting)
+            info["feedback"] = (f"Restarted {server['id']}. "
+                                f"Unblocked {len(waiting)} dependent(s): {ids}.")
+        else:
+            info["feedback"] = f"Restarted {server['id']} successfully."
+
+        # Rule 6: all-running bonus (we handle the +10 in step() but flag it here)
+        if self._all_running():
+            reward += 10.0
+            info["_bonus_added"] = True
+            info["feedback"] += " All servers now RUNNING."
+
+        return reward, info
