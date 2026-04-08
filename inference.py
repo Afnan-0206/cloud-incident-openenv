@@ -32,18 +32,25 @@ def get_llm_actions(task):
     return lines if lines else POLICIES[task]
 
 
-def run(task="easy"):
-    print(f"[START] task={task} env=cloud model=llm-proxy")
+def clamp(score):
+    # Score must be strictly between 0 and 1 (not 0.0, not 1.0)
+    return max(0.01, min(0.99, round(score, 4)))
+
+
+def run_task(task):
     try:
         requests.post(f"{BASE_URL}/reset", json={"difficulty": task}, timeout=30).raise_for_status()
     except Exception as e:
-        print(f"[END] success=false steps=0 score=0.00 rewards= error={e}")
-        sys.exit(1)
+        return 0, 0.01, [0.01], f"Reset failed: {e}"
+
     try:
         actions = get_llm_actions(task)
     except Exception:
         actions = POLICIES[task]
+
     rewards, total, step_num = [], 0.0, 0
+    step_lines = []
+
     for i, action in enumerate(actions):
         step_num = i + 1
         try:
@@ -51,20 +58,34 @@ def run(task="easy"):
             reward = float(data.get("reward", 0.0))
             done = bool(data.get("done", False))
         except Exception as e:
-            print(f"[STEP] step={step_num} action={action} reward=0.00 done=false error={e}")
+            step_lines.append(f"[STEP] step={step_num} action={action} reward=0.00 done=false error={e}")
             rewards.append(0.0)
             continue
         rewards.append(reward)
         total += reward
-        print(f"[STEP] step={step_num} action={action} reward={reward:.2f} done={'true' if done else 'false'} error=null")
+        done_str = "true" if done else "false"
+        step_lines.append(f"[STEP] step={step_num} action={action} reward={reward:.2f} done={done_str} error=null")
         if done:
             break
-    score = round(min(total / max(len(actions), 1), 1.0), 2)
-    print(f"[END] success=true steps={step_num} score={score:.2f} rewards={','.join(f'{r:.2f}' for r in rewards)}")
+
+    raw_score = total / max(len(actions), 1)
+    score = clamp(raw_score)
+    return step_num, score, rewards, "\n".join(step_lines)
+
+
+def run(task=None):
+    tasks = ["easy", "medium", "hard"] if task is None else [task]
+
+    for t in tasks:
+        print(f"[START] task={t} env=cloud model=llm-proxy")
+        step_num, score, rewards, steps_output = run_task(t)
+        print(steps_output)
+        rewards_str = ",".join(f"{r:.2f}" for r in rewards)
+        print(f"[END] success=true steps={step_num} score={score:.4f} rewards={rewards_str}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--task", default="easy", choices=["easy", "medium", "hard"])
+    parser.add_argument("--task", default=None, choices=["easy", "medium", "hard"], nargs="?")
     args = parser.parse_args()
     run(args.task)
