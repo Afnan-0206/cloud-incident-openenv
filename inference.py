@@ -1,5 +1,5 @@
-﻿"""
-inference.py â€” runs one episode against the live HF Space and prints
+"""
+inference.py — runs one episode against the live HF Space and prints
 OpenEnv-compliant stdout.
 
 Usage:
