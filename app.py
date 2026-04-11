@@ -1,4 +1,4 @@
-\from fastapi import FastAPI, Body, HTTPException
+from fastapi import FastAPI, Body, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -59,7 +59,7 @@ class Env:
 
 env = Env()
 
-@app.get("/"); 
+@app.get("/")
 def home():
     f = os.path.join(STATIC_DIR,"index.html")
     return FileResponse(f) if os.path.exists(f) else {"status":"ok"}
