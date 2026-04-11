@@ -91,16 +91,11 @@ env.reset("easy")
 r = env.step({"command": "RESTART", "server_id": "server-99"})
 check("Rule 5: invalid server_id → reward -2.0", r["reward"] == -2.0, f"got {r['reward']}")
 
-# Rule 1: restart ERROR no deps → +2
+# Rule 1+6: restart ERROR no deps, triggers done → +12.0
 env.reset("easy")
 r = env.step({"command": "RESTART", "server_id": "server-2"})
-check("Rule 1: restart ERROR (no deps) → reward +2.0", r["reward"] == 2.0, f"got {r['reward']}")
-
-# Rule 6: all RUNNING → additional +10 and done=True
-env.reset("easy")
-r = env.step({"command": "RESTART", "server_id": "server-2"})
+check("Rule 1+6: restart ERROR + all RUNNING → reward +12.0", r["reward"] == 12.0, f"got {r['reward']}")
 check("Rule 6: all RUNNING → done=True", r["done"] == True, f"done={r['done']}")
-check("Rule 6: all RUNNING → reward includes +10", r["reward"] == 12.0, f"got {r['reward']}")
 
 # Rule 3: restart before dependency fixed → -2
 env.reset("medium")
@@ -187,4 +182,4 @@ if fails:
             print(f"  {FAIL} {label}")
     sys.exit(1)
 else:
-    print("\nAll checks passed — OpenEnv compliant!")
+    print("\nALL RULE CHECKS PASSED")
