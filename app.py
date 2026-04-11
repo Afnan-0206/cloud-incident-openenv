@@ -134,50 +134,41 @@ def step(data: dict = Body(default={})):
 
 @app.post("/evaluate")
 def evaluate(data: dict = Body(default={})):
-    # Get actions properly
     actions = data.get("actions")
 
     if not actions:
         response = data.get("response", "")
         actions = [a.strip() for a in response.split("\n") if a.strip()]
 
-    # Fallback if STILL empty
     if not actions:
         actions = ["restart service"]
 
     d = data.get("difficulty", "easy")
     env.reset(d)
 
-    # 🔥 DO NOT average blindly
-    scores = []
+    step_results = []
 
     for a in actions[:10]:
         r, done = env.step(a)
 
-        # 🔒 STRICT SAFE CLAMP
+        # STRICT CLAMP
         r = max(0.01, min(0.99, float(r)))
-
-        # EXTRA PROTECTION
         if r >= 0.995:
             r = 0.99
         if r <= 0.005:
             r = 0.01
 
-        scores.append(r)
+        step_results.append({
+            "score": r   # 🔥 THIS IS CRITICAL
+        })
 
         if done:
             break
 
-    # 🔥 FINAL SCORE = LAST VALID STEP (NOT average)
-    final_score = scores[-1] if scores else 0.5
-
-    # 🔒 FINAL SAFETY
-    final_score = max(0.01, min(0.99, final_score))
+    # FINAL SCORE = last step
+    final_score = step_results[-1]["score"] if step_results else 0.5
 
     return {
-        "status": "success",
         "final_score": final_score,
-        "final_verdict": "RESOLVED" if env.inc == 0 else "FAILED",
-        "step_results": [],
-        "root_cause": "Incident resolved"
+        "step_results": step_results
     }
