@@ -13,4 +13,5 @@ EXPOSE 7860
 # Launch via server.app so both app:app and server.app:app are valid entry points.
 # The server/app.py re-exports the root app, so behaviour is identical.
 CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "7860"]
-# cache-bust-v2
+
+# cache-bust-20260411225400
