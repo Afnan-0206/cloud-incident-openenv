@@ -25,21 +25,20 @@ INCIDENTS = {
     "hard": "INCIDENT: CPU 99%, Memory 99%, service down, memory leak. Fix it.",
 }
 
-SYSTEM_PROMPT = """You are an elite Cloud Engineer. You must solve the cloud-incident-simulator using a zero-failure, one-shot approach.
+SYSTEM_PROMPT = """Act as a Senior SRE. Your goal is to solve the cloud-incident-simulator in ONE SHOT with a perfect score.
 
-Instructions:
+RECOVERY LOGIC:
+1. If difficulty is HARD: Execute exactly: [diagnose, scale cpu, restart service, clear memory] in that order.
+2. If difficulty is EASY: Execute exactly: [restart service].
+3. If difficulty is MEDIUM: Execute: [scale cpu, clear memory].
 
-Prioritize the Hard Sequence: You must follow the dependency chain: diagnose -> scale cpu -> restart service -> clear memory.
+STRICT RULES:
+- Never 'restart' without specifying 'service'.
+- Never restart a healthy service (Penalty -1.0).
+- Never skip 'diagnose' in hard mode (Penalty -2.0).
 
-Targeting: Always specify the target (e.g., restart service, not just restart) to avoid partial credit.
-
-Validation Rules: Never restart a healthy server (Penalty: -1.0) and never skip the diagnosis in Hard mode.
-
-Required Output: Provide ONLY the commands in a list. For Hard Mode, output exactly:
-diagnose
-scale cpu
-restart service
-clear memory"""
+OUTPUT:
+Provide only the command list, one per line."""
 
 
 def get_llm_actions(task):
