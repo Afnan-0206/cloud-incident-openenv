@@ -103,9 +103,14 @@ def step(data: dict = Body(default={})):
 
 @app.post("/evaluate")
 def evaluate(data: dict = Body(default={})):
-    actions = data.get("actions", [])
-    d = data.get("difficulty", "easy")
+    actions = data.get("actions")
 
+    # 🔥 IMPORTANT FIX — handle BOTH formats
+    if not actions:
+        response = data.get("response", "")
+        actions = [a.strip() for a in response.split("\n") if a.strip()]
+
+    d = data.get("difficulty", "easy")
     env.reset(d)
 
     total = 0.0
@@ -113,13 +118,17 @@ def evaluate(data: dict = Body(default={})):
 
     for a in actions[:10]:
         r, done = env.step(a)
-        r = safe(r)  # 🔥 FIX
+        r = safe(r)
         total += r
         n += 1
         if done:
             break
 
-    final_score = safe(total / max(n, 1))
+    # 🔥 CRITICAL SAFETY
+    if n == 0:
+        final_score = 0.5
+    else:
+        final_score = safe(total / n)
 
     return {
         "status": "success",
