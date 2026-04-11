@@ -7,9 +7,18 @@ from datetime import datetime
 
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-
-def safe(r):
-    return round(max(0.01, min(0.99, float(r))), 4)
+def safe(x):
+    try:
+        v = float(x)
+    except:
+        v = 0.5
+    # hard clamp to (0.01, 0.99)
+    if v <= 0.0: v = 0.01
+    if v >= 1.0: v = 0.99
+    # extra guard against rounding to 0.00/1.00
+    if v >= 0.995: v = 0.99
+    if v <= 0.005: v = 0.01
+    return round(v, 4)
 
 class Env:
     def __init__(self):
@@ -26,10 +35,7 @@ class Env:
             self.cpu, self.mem, self.svc, self.inc, self.diag = 99, 99, "down", 3, False
 
     def step(self, action):
-        self.steps += 1
-        a = str(action).lower()
-        r = 0.25
-        done = False
+    
 
         if "restart" in a and "service" in a:
             self.svc = "healthy"
@@ -53,7 +59,14 @@ class Env:
         if self.steps >= 10:
             done = True
 
-        return safe(r), done  # 🔥 FIX
+        r, done = env.step(action)
+
+        return {
+            "state": state,
+            "reward": safe(r),
+            "done": done,
+            "error": None
+        }
 
 env = Env()
 current_state = {}
@@ -72,11 +85,11 @@ def reset(data: dict = Body(default={})):
     }
 
     return {
-        "state": state,
-        "reward": safe(0.0),  # 🔥 FIX
-        "done": False,
-        "error": None
-    }
+    "state": state,
+    "reward": safe(0.01),   # never 0.0
+    "done": False,
+    "error": None
+}
 
 @app.post("/step")
 def step(data: dict = Body(default={})):
@@ -105,7 +118,7 @@ def step(data: dict = Body(default={})):
 def evaluate(data: dict = Body(default={})):
     actions = data.get("actions")
 
-    # 🔥 IMPORTANT FIX — handle BOTH formats
+    # handle OpenEnv sending "response" instead of "actions"
     if not actions:
         response = data.get("response", "")
         actions = [a.strip() for a in response.split("\n") if a.strip()]
@@ -118,13 +131,13 @@ def evaluate(data: dict = Body(default={})):
 
     for a in actions[:10]:
         r, done = env.step(a)
-        r = safe(r)
+        r = safe(r)      # clamp again
         total += r
         n += 1
         if done:
             break
 
-    # 🔥 CRITICAL SAFETY
+    # 🚨 critical: avoid zero/invalid averages
     if n == 0:
         final_score = 0.5
     else:
