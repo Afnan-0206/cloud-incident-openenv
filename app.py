@@ -134,43 +134,45 @@ def step(data: dict = Body(default={})):
 
 @app.post("/evaluate")
 def evaluate(data: dict = Body(default={})):
-    # 🔥 DEBUG LOGS (VERY IMPORTANT)
-    print("DEBUG INPUT:", data)
-
+    # Get actions properly
     actions = data.get("actions")
 
-    # Handle OpenEnv format
     if not actions:
         response = data.get("response", "")
         actions = [a.strip() for a in response.split("\n") if a.strip()]
 
-    print("DEBUG ACTIONS:", actions)
+    # Fallback if STILL empty
+    if not actions:
+        actions = ["restart service"]
 
     d = data.get("difficulty", "easy")
     env.reset(d)
 
-    total = 0.0
-    n = 0
+    # 🔥 DO NOT average blindly
+    scores = []
 
     for a in actions[:10]:
         r, done = env.step(a)
 
-        print("DEBUG STEP REWARD:", r)
+        # 🔒 STRICT SAFE CLAMP
+        r = max(0.01, min(0.99, float(r)))
 
-        r = safe(r)
-        total += r
-        n += 1
+        # EXTRA PROTECTION
+        if r >= 0.995:
+            r = 0.99
+        if r <= 0.005:
+            r = 0.01
+
+        scores.append(r)
 
         if done:
             break
 
-    # 🔥 HANDLE EMPTY CASE
-    if n == 0:
-        final_score = 0.5
-    else:
-        final_score = safe(total / n)
+    # 🔥 FINAL SCORE = LAST VALID STEP (NOT average)
+    final_score = scores[-1] if scores else 0.5
 
-    print("DEBUG FINAL SCORE:", final_score)
+    # 🔒 FINAL SAFETY
+    final_score = max(0.01, min(0.99, final_score))
 
     return {
         "status": "success",
