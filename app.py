@@ -1,24 +1,32 @@
 from fastapi import FastAPI, Body, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from typing import Dict, Any
 import uuid
 from datetime import datetime
 
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# 🔒 SINGLE SOURCE OF TRUTH FOR SAFE SCORES
 def safe(x):
     try:
         v = float(x)
     except:
         v = 0.5
-    # hard clamp to (0.01, 0.99)
-    if v <= 0.0: v = 0.01
-    if v >= 1.0: v = 0.99
-    # extra guard against rounding to 0.00/1.00
-    if v >= 0.995: v = 0.99
-    if v <= 0.005: v = 0.01
+
+    if v <= 0.0:
+        v = 0.01
+    if v >= 1.0:
+        v = 0.99
+
+    # prevent rounding to 0.00 or 1.00
+    if v >= 0.995:
+        v = 0.99
+    if v <= 0.005:
+        v = 0.01
+
     return round(v, 4)
+
 
 class Env:
     def __init__(self):
@@ -27,6 +35,7 @@ class Env:
     def reset(self, d="easy"):
         self.diff = d
         self.steps = 0
+
         if d == "easy":
             self.cpu, self.mem, self.svc, self.inc, self.diag = 60, 40, "down", 1, False
         elif d == "medium":
@@ -35,41 +44,47 @@ class Env:
             self.cpu, self.mem, self.svc, self.inc, self.diag = 99, 99, "down", 3, False
 
     def step(self, action):
-    
+        self.steps += 1
+        a = str(action).lower()
+
+        r = 0.25
+        done = False
 
         if "restart" in a and "service" in a:
-            self.svc = "healthy"
-            self.inc = 0
-            r = 0.85
+            if self.svc in ["down", "slow"]:
+                self.svc = "healthy"
+                self.inc = max(0, self.inc - 1)
+                r = 0.85
 
         elif "scale" in a and "cpu" in a:
-            self.cpu = 40
-            r = 0.75
+            if self.cpu > 80:
+                self.cpu = 40
+                self.inc = max(0, self.inc - 1)
+                r = 0.75
 
         elif "clear" in a and "memory" in a:
-            self.mem = 30
-            r = 0.65
+            if self.mem > 80:
+                self.mem = 30
+                self.inc = max(0, self.inc - 1)
+                r = 0.65
 
         elif "diagnose" in a:
-            r = 0.55
+            if not self.diag:
+                self.diag = True
+                r = 0.55
 
-        if self.svc == "healthy" and self.inc == 0:
+        if self.svc == "healthy" and self.cpu <= 70 and self.mem <= 70 and self.inc == 0:
             done = True
 
         if self.steps >= 10:
             done = True
 
-        r, done = env.step(action)
+        # 🔥 ALWAYS SAFE BEFORE RETURN
+        return safe(r), done
 
-        return {
-            "state": state,
-            "reward": safe(r),
-            "done": done,
-            "error": None
-        }
 
 env = Env()
-current_state = {}
+
 
 @app.post("/reset")
 def reset(data: dict = Body(default={})):
@@ -85,15 +100,17 @@ def reset(data: dict = Body(default={})):
     }
 
     return {
-    "state": state,
-    "reward": safe(0.01),   # never 0.0
-    "done": False,
-    "error": None
-}
+        "state": state,
+        "reward": safe(0.01),  # 🔥 NEVER 0.0
+        "done": False,
+        "error": None
+    }
+
 
 @app.post("/step")
 def step(data: dict = Body(default={})):
     action = data.get("action")
+
     if not action:
         raise HTTPException(400, "Missing action")
 
@@ -109,19 +126,25 @@ def step(data: dict = Body(default={})):
 
     return {
         "state": state,
-        "reward": safe(r),  # 🔥 FIX
+        "reward": safe(r),
         "done": done,
-        "error": None       # 🔥 FIX
+        "error": None
     }
+
 
 @app.post("/evaluate")
 def evaluate(data: dict = Body(default={})):
+    # 🔥 DEBUG LOGS (VERY IMPORTANT)
+    print("DEBUG INPUT:", data)
+
     actions = data.get("actions")
 
-    # handle OpenEnv sending "response" instead of "actions"
+    # Handle OpenEnv format
     if not actions:
         response = data.get("response", "")
         actions = [a.strip() for a in response.split("\n") if a.strip()]
+
+    print("DEBUG ACTIONS:", actions)
 
     d = data.get("difficulty", "easy")
     env.reset(d)
@@ -131,17 +154,23 @@ def evaluate(data: dict = Body(default={})):
 
     for a in actions[:10]:
         r, done = env.step(a)
-        r = safe(r)      # clamp again
+
+        print("DEBUG STEP REWARD:", r)
+
+        r = safe(r)
         total += r
         n += 1
+
         if done:
             break
 
-    # 🚨 critical: avoid zero/invalid averages
+    # 🔥 HANDLE EMPTY CASE
     if n == 0:
         final_score = 0.5
     else:
         final_score = safe(total / n)
+
+    print("DEBUG FINAL SCORE:", final_score)
 
     return {
         "status": "success",
