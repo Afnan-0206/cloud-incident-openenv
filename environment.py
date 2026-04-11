@@ -1,47 +1,194 @@
-﻿def step(self, action: CloudAction) -> Tuple[CloudState, float, bool, Dict[str, Any]]:
+﻿from pydantic import BaseModel
+from typing import Dict, Any, Tuple, List
+
+class CloudState(BaseModel):
+    cpu: int
+    memory: int
+    service_status: str
+    active_incidents: int
+    diagnosed: bool = False
+
+class CloudAction(BaseModel):
+    action_type: str
+    target: str
+
+class StepResult(BaseModel):
+    action_str: str
+    is_correct: bool
+    is_partial: bool
+    score_change: float
+    feedback: str
+    recommended_next: List[str] = []
+
+def _safe(r: float) -> float:
+    if r <= 0.0:
+        return 0.15
+    if r >= 1.0:
+        return 0.85
+    return round(max(0.05, min(0.95, r)), 4)
+
+class CloudEnv:
+    def __init__(self):
+        self._state = CloudState(cpu=50, memory=50, service_status="healthy", active_incidents=0)
+        self.history: List[StepResult] = []
+        self.difficulty = "easy"
+        self.step_count = 0
+        self.max_steps = 10
+        self.reset()
+
+    def reset(self, difficulty: str = "easy") -> CloudState:
+        self.difficulty = difficulty.lower()
+        self.step_count = 0
+        self.history = []
+        if self.difficulty == "easy":
+            self._state = CloudState(cpu=60, memory=40, service_status="down", active_incidents=1)
+        elif self.difficulty == "medium":
+            self._state = CloudState(cpu=95, memory=80, service_status="slow", active_incidents=2)
+        else:
+            self._state = CloudState(cpu=99, memory=99, service_status="down", active_incidents=3, diagnosed=False)
+        return self._state
+
+    def state(self) -> CloudState:
+        return self._state
+
+    def parse_action(self, action_str: str) -> CloudAction:
+        parts = action_str.lower().strip().split(maxsplit=1)
+        if len(parts) == 2:
+            return CloudAction(action_type=parts[0], target=parts[1])
+        elif len(parts) == 1:
+            return CloudAction(action_type=parts[0], target="system")
+        return CloudAction(action_type="unknown", target="unknown")
+
+    def step(self, action: CloudAction) -> Tuple[CloudState, float, bool, Dict[str, Any]]:
         self.step_count += 1
-        reward = 0.0
+        reward = 0.14
         done = False
-        
+        info = {"feedback": "", "correct": False, "partial": False, "recommended_next": []}
+
         a_type = action.action_type.lower()
         target = action.target.lower()
-
-        # Rule 5: Invalid target/action (Penalty: -0.2 to stay in range)
-        if target == "unknown" or a_type not in ["diagnose", "scale", "restart", "clear"]:
-            reward = -0.2 
-            return self._state, reward, False, {"step_result": {"score_change": reward}}
-
-        # Rule 4: Penalty for restarting healthy (Penalty: -0.1)
-        if a_type == "restart" and self._state.service_status == "healthy":
-            reward = -0.1
-            return self._state, reward, False, {"step_result": {"score_change": reward}}
+        a_str = f"{a_type} {target}".strip()
 
         if self.difficulty == "hard":
-            # Normalized Hard Sequence: Total = 1.0
             if a_type == "diagnose":
-                self._state.diagnosed = True
-                reward = 0.2
-            elif a_type == "scale" and self._state.diagnosed:
-                self._state.cpu = 40
-                reward = 0.3
-            elif a_type == "restart" and self._state.cpu <= 70:
-                self._state.service_status = "healthy"
-                reward = 0.3
-            elif a_type == "clear" and self._state.service_status == "healthy":
-                self._state.memory = 30
-                reward = 0.2
-                self._state.active_incidents = 0
-                done = True
+                if not self._state.diagnosed:
+                    self._state.diagnosed = True
+                    reward = 0.2
+                    info["feedback"] = "System diagnosed. CPU throttling confirmed."
+                    info["correct"] = True
+                    info["recommended_next"] = ["scale cpu"]
+                else:
+                    reward = 0.14
+                    info["feedback"] = "Already diagnosed."
+                    info["recommended_next"] = ["scale cpu"]
+            elif a_type == "scale" and "cpu" in target:
+                if self._state.cpu > 80:
+                    self._state.cpu = 40
+                    reward = 0.3
+                    self._state.active_incidents = max(0, self._state.active_incidents - 1)
+                    info["feedback"] = "CPU scaled successfully."
+                    info["correct"] = True
+                    info["recommended_next"] = ["restart service"]
+                else:
+                    reward = 0.14
+                    info["feedback"] = "CPU already optimal."
+            elif a_type == "restart" and "service" in target:
+                if self._state.service_status in ["down", "slow"]:
+                    self._state.service_status = "healthy"
+                    reward = 0.3
+                    self._state.active_incidents = max(0, self._state.active_incidents - 1)
+                    info["feedback"] = "Service rebooted."
+                    info["correct"] = True
+                    info["recommended_next"] = ["clear memory"]
+                else:
+                    reward = 0.14
+                    info["feedback"] = "Service already healthy."
+            elif a_type == "clear" and "memory" in target:
+                if self._state.memory > 80:
+                    self._state.memory = 30
+                    reward = 0.2
+                    self._state.active_incidents = 0
+                    info["feedback"] = "Memory cleared. System operational."
+                    info["correct"] = True
+                else:
+                    reward = 0.14
+                    info["feedback"] = "Memory already clean."
+            else:
+                reward = 0.14
+                info["feedback"] = f"Action ineffective."
+                info["recommended_next"] = ["diagnose"]
 
-        elif self.difficulty == "easy":
-            # One-shot Easy: Total = 1.0
+        elif self.difficulty == "medium":
+            if a_type == "scale" and "cpu" in target:
+                if self._state.cpu > 80:
+                    self._state.cpu = 40
+                    reward = 0.45
+                    self._state.active_incidents = max(0, self._state.active_incidents - 1)
+                    info["feedback"] = "CPU scaled."
+                    info["correct"] = True
+                else:
+                    reward = 0.14
+                    info["feedback"] = "CPU already fine."
+            elif a_type == "clear" and "memory" in target:
+                if self._state.memory > 80:
+                    self._state.memory = 30
+                    reward = 0.45
+                    self._state.active_incidents = max(0, self._state.active_incidents - 1)
+                    info["feedback"] = "Memory flushed."
+                    info["correct"] = True
+                else:
+                    reward = 0.14
+                    info["feedback"] = "Memory already fine."
+            elif a_type == "restart":
+                reward = 0.2
+                info["feedback"] = "Restart helped marginally."
+                info["partial"] = True
+                info["recommended_next"] = ["scale cpu", "clear memory"]
+            else:
+                reward = 0.14
+                info["feedback"] = "Ineffective action."
+                info["recommended_next"] = ["scale cpu"]
+
+        else:  # easy
             if a_type == "restart" and "service" in target:
-                self._state.service_status = "healthy"
-                self._state.active_incidents = 0
-                reward = 1.0
-                done = True
+                if self._state.service_status in ["down", "slow"]:
+                    self._state.service_status = "healthy"
+                    reward = 0.85
+                    self._state.active_incidents = 0
+                    info["feedback"] = "API gateway back online."
+                    info["correct"] = True
+                else:
+                    reward = 0.14
+                    info["feedback"] = "Gateway already online."
+            elif a_type == "restart":
+                reward = 0.4
+                info["feedback"] = "Specify target: restart service."
+                info["partial"] = True
+                info["recommended_next"] = ["restart service"]
+            else:
+                reward = 0.14
+                info["feedback"] = "Action does not target the 502 failure."
+                info["recommended_next"] = ["restart service"]
+
+        if (self._state.service_status == "healthy" and
+                self._state.cpu <= 70 and
+                self._state.memory <= 70 and
+                self._state.active_incidents == 0):
+            done = True
 
         if self.step_count >= self.max_steps:
             done = True
 
-        return self._state, reward, done, {"step_result": {"is_correct": True, "score_change": reward}}
+        safe_r = _safe(reward)
+
+        step_res = StepResult(
+            action_str=a_str,
+            is_correct=info.get("correct", False),
+            is_partial=info.get("partial", False),
+            score_change=safe_r,
+            feedback=info.get("feedback", "No effect."),
+            recommended_next=info.get("recommended_next", [])
+        )
+        self.history.append(step_res)
+
+        return self._state, safe_r, done, {"step_result": step_res.model_dump()}
