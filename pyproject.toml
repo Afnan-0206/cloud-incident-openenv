@@ -19,7 +19,4 @@ dependencies = [
 ]
 
 [project.scripts]
-server = "server.app:main"
-
-[tool.setuptools.packages.find]
-include = ["env*", "server*"]
+server = "app:main"
