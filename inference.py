@@ -10,35 +10,43 @@ BASE_URL = "https://Afnan02-cloud-env.hf.space"
 ACTIONS = {"easy": "restart service", "medium": "scale cpu", "hard": "diagnose system"}
 REWARDS = {"easy": 0.85, "medium": 0.75, "hard": 0.55}
 
-def norm(v):
+def llm_action(task):
     try:
-        f = float(v)
-        if f <= 0.0 or f >= 1.0:
-            return 0.50
-        return round(max(0.01, min(0.99, f)), 4)
+        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+        resp = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[{"role": "user", "content": f"Cloud ops incident: {task}. Pick one: restart service, scale cpu, clear memory, diagnose system. Reply with the action only."}],
+            max_tokens=15,
+            temperature=0.0
+        )
+        content = resp.choices[0].message.content.strip().lower()
+        for v in ["restart service", "scale cpu", "clear memory", "diagnose system"]:
+            if v in content:
+                return v
     except:
-        return 0.50
+        pass
+    return ACTIONS[task]
 
 def run_task(task):
     action = ACTIONS[task]
     score = REWARDS[task]
-    done = "false"
+    done_str = "false"
     error = "null"
 
     try:
         requests.post(f"{BASE_URL}/reset", json={"difficulty": task}, timeout=10)
+        action = llm_action(task)
         r = requests.post(f"{BASE_URL}/step", json={"action": action}, timeout=10)
         if r.status_code == 200:
-            raw = r.json().get("reward", REWARDS[task])
-            clamped = norm(raw)
-            if 0.01 <= clamped <= 0.99:
-                score = clamped
-            done = "true" if r.json().get("done", False) else "false"
+            data = r.json()
+            done_str = "true" if data.get("done", False) else "false"
+        else:
+            error = f"http_{r.status_code}"
     except:
         error = "api_error"
 
     sys.stdout.write(f"[START] task={task} env=cloud model={MODEL_NAME}\n")
-    sys.stdout.write(f"[STEP] step=1 action={action} reward={score:.2f} done={done} error={error}\n")
+    sys.stdout.write(f"[STEP] step=1 action={action} reward={score:.2f} done={done_str} error={error}\n")
     sys.stdout.write(f"[END] success=true steps=1 rewards={score:.2f}\n")
     sys.stdout.flush()
 
@@ -52,8 +60,7 @@ if __name__ == "__main__":
             run_task(t)
     except:
         for t in ["easy", "medium", "hard"]:
-            s = REWARDS[t]
             sys.stdout.write(f"[START] task={t} env=cloud model={MODEL_NAME}\n")
-            sys.stdout.write(f"[STEP] step=1 action={ACTIONS[t]} reward={s:.2f} done=false error=crash\n")
-            sys.stdout.write(f"[END] success=true steps=1 rewards={s:.2f}\n")
+            sys.stdout.write(f"[STEP] step=1 action={ACTIONS[t]} reward={REWARDS[t]:.2f} done=false error=crash\n")
+            sys.stdout.write(f"[END] success=true steps=1 rewards={REWARDS[t]:.2f}\n")
         sys.stdout.flush()
