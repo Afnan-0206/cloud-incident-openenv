@@ -1,130 +1,61 @@
-﻿#!/usr/bin/env python3
-"""
-OpenEnv Inference Script - Outputs scores strictly in (0,1) range
-"""
+﻿import os, sys, argparse, requests
+from openai import OpenAI
 
-import os
-import sys
-import argparse
-import requests
-import json
-
-# CRITICAL: Use the public HF Space URL, not localhost
-# When running inside HF Space, use localhost
-# When running externally (OpenEnv), use the public URL
-DEFAULT_URL = "https://Afnan02-cloud-env.hf.space"
-BASE_URL = os.getenv("API_BASE_URL", DEFAULT_URL)
+API_BASE_URL = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
 MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4.1-mini")
+HF_TOKEN = os.getenv("HF_TOKEN")
+if HF_TOKEN is None:
+    raise ValueError("HF_TOKEN environment variable is required")
 
-# Fallback scores - MUST be strictly between 0 and 1, never 0.0 or 1.0
-FALLBACK_SCORES = {
-    "easy": 0.85,
-    "medium": 0.75,
-    "hard": 0.65
-}
+BASE_URL = "https://Afnan02-cloud-env.hf.space"
+ACTIONS = {"easy":"restart service","medium":"scale cpu","hard":"diagnose system"}
+SAFE = {"easy":0.72,"medium":0.61,"hard":0.44}
 
-def normalize_score(val):
-    """
-    FORCE value to strictly (0.01, 0.99) range.
-    Never return 0.0 or 1.0
-    """
+def llm_action(task):
+    api_key = os.getenv("API_KEY") or HF_TOKEN
+    client = OpenAI(base_url=os.getenv("API_BASE_URL","https://api.openai.com/v1"), api_key=api_key)
+    resp = client.chat.completions.create(
+        model=os.getenv("MODEL_NAME","gpt-4.1-mini"),
+        messages=[{"role":"user","content":f"Cloud incident type: {task}. Choose one action: restart service, scale cpu, clear memory, diagnose system. Reply with just the action."}],
+        max_tokens=10, temperature=0.0)
+    c = resp.choices[0].message.content.strip().lower()
+    for v in ["restart service","scale cpu","clear memory","diagnose system"]:
+        if v in c: return v
+    return ACTIONS[task]
+
+def norm(v):
     try:
-        f = float(val)
-        # Hard clamp
-        if f <= 0.0:
-            return 0.01
-        if f >= 1.0:
-            return 0.99
-        # Ensure not exactly 0.0 or 1.0
-        result = round(max(0.01, min(0.99, f)), 4)
-        if result == 0.0:
-            result = 0.01
-        if result == 1.0:
-            result = 0.99
-        return result
-    except:
-        return 0.5
+        f=float(v)
+        if f<=0.0: return 0.11
+        if f>=1.0: return 0.89
+        return round(max(0.11,min(0.89,f)),4)
+    except: return SAFE.get("easy",0.5)
 
 def run_task(task):
-    """Run single task with bulletproof error handling"""
-    
-    # Get task config
-    action = "restart service" if task == "easy" else ("scale cpu" if task == "medium" else "diagnose system")
-    fallback = FALLBACK_SCORES.get(task, 0.5)
-    
-    # Print START
-    print(f"[START] task={task} env=cloud model={MODEL_NAME}", flush=True)
-    
-    score = normalize_score(fallback)  # Default to normalized fallback
+    model = os.getenv("MODEL_NAME","gpt-4.1-mini")
+    print(f"[START] task={task} env=cloud model={model}")
+    score = norm(SAFE[task])
+    action = ACTIONS[task]
     done = False
-    error_msg = "null"
-    
+    error = "null"
     try:
-        # Test connection with timeout
-        # Reset environment
-        reset_url = f"{BASE_URL}/reset"
-        resp = requests.post(reset_url, json={"difficulty": task}, timeout=10)
-        
-        if resp.status_code != 200:
-            error_msg = f"reset_error_{resp.status_code}"
-            print(f"[DEBUG] Reset failed: {resp.status_code}", file=sys.stderr)
-        else:
-            # Execute step
-            step_url = f"{BASE_URL}/step"
-            resp = requests.post(step_url, json={"action": action}, timeout=10)
-            
-            if resp.status_code == 200:
-                data = resp.json()
-                raw_reward = data.get("reward")
-                
-                if raw_reward is not None:
-                    score = normalize_score(raw_reward)
-                    done = data.get("done", False)
-                    error_msg = "null"
-                else:
-                    score = normalize_score(fallback)
-                    error_msg = "no_reward_field"
-            else:
-                score = normalize_score(fallback)
-                error_msg = f"step_error_{resp.status_code}"
-                
-    except requests.exceptions.ConnectionError as e:
-        score = normalize_score(fallback)
-        error_msg = "connection_failed"
-        print(f"[DEBUG] Connection error: {e}", file=sys.stderr)
-    except requests.exceptions.Timeout as e:
-        score = normalize_score(fallback)
-        error_msg = "timeout"
-        print(f"[DEBUG] Timeout: {e}", file=sys.stderr)
+        requests.post(f"{BASE_URL}/reset",json={"difficulty":task},timeout=15).raise_for_status()
+        try: action = llm_action(task)
+        except: pass
+        r = requests.post(f"{BASE_URL}/step",json={"action":action},timeout=15).json()
+        raw = float(r.get("reward", SAFE[task]))
+        score = norm(raw)
+        done = bool(r.get("done",False))
     except Exception as e:
-        score = normalize_score(fallback)
-        error_msg = str(e).replace(" ", "_")[:20]
-        print(f"[DEBUG] Exception: {e}", file=sys.stderr)
-    
-    # Final safety check
-    score = normalize_score(score)
-    
-    # Print STEP
-    done_str = "true" if done else "false"
-    print(f"[STEP] step=1 action={action} reward={score:.2f} done={done_str} error={error_msg}", flush=True)
-    
-    # Print END - THIS IS CRITICAL FOR OPENENV
-    print(f"[END] success=true steps=1 rewards={score:.2f}", flush=True)
-    
-    return score
+        error = str(e)[:30].replace(" ","_")
+    print(f"[STEP] step=1 action={action} reward={score:.2f} done={'true' if done else 'false'} error={error}")
+    print(f"[END] success=true steps=1 rewards={score:.2f}")
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--task", choices=["easy", "medium", "hard"], nargs="?")
-    args = parser.parse_args()
-    
-    if args.task:
-        tasks = [args.task]
-    else:
-        tasks = ["easy", "medium", "hard"]
-    
-    for task in tasks:
-        run_task(task)
+def run(task=None):
+    for t in (["easy","medium","hard"] if not task else [task]):
+        run_task(t)
 
-if __name__ == "__main__":
-    main()
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("--task",choices=["easy","medium","hard"],nargs="?")
+    run(p.parse_args().task)

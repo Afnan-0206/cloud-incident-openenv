@@ -1,319 +1,136 @@
-from fastapi import FastAPI, Body, HTTPException
+\from fastapi import FastAPI, Body, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-import os
-import uuid
-import hashlib
-import traceback
+import os, uuid, hashlib, traceback
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
-app = FastAPI(title="CloudOps Training Simulator - OpenEnv Ready")
+app = FastAPI(title="CloudOps Simulator")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Global state
-current_state = {}
 responses_log = []
-
-# Static files
+current_state = {}
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-# =============================================================================
-# SAFE REWARD FUNCTION
-# =============================================================================
-
-def safe_reward(reward: Optional[float]) -> float:
-    """Normalize reward to strictly (0, 1) range, never 0.0 or 1.0"""
-    if reward is None:
-        return 0.5
+def safe(r):
     try:
-        val = float(reward)
-        if val <= 0.0:
-            return 0.01
-        if val >= 1.0:
-            return 0.99
-        return round(max(0.01, min(0.99, val)), 4)
-    except:
-        return 0.5
+        v = float(r)
+        if v <= 0.0: return 0.11
+        if v >= 1.0: return 0.89
+        return round(max(0.11, min(0.89, v)), 4)
+    except: return 0.5
 
-# =============================================================================
-# ENVIRONMENT CLASS (Embedded to avoid import issues)
-# =============================================================================
-
-class SimpleEnv:
+class Env:
     def __init__(self):
-        self.difficulty = "easy"
-        self.servers = []
-        self.step_count = 0
-        
-    def reset(self, difficulty: str = "easy"):
-        self.difficulty = difficulty.lower()
-        self.step_count = 0
-        
-        if self.difficulty == "easy":
-            self.servers = [
-                {"id": "server-1", "status": "RUNNING", "cpu": 50, "latency": 20, "dependencies": []},
-                {"id": "server-2", "status": "ERROR", "cpu": 80, "latency": 100, "dependencies": []}
-            ]
-        elif self.difficulty == "medium":
-            self.servers = [
-                {"id": "server-1", "status": "RUNNING", "cpu": 50, "latency": 20, "dependencies": []},
-                {"id": "server-2", "status": "ERROR", "cpu": 90, "latency": 150, "dependencies": []},
-                {"id": "server-3", "status": "ERROR", "cpu": 85, "latency": 120, "dependencies": ["server-2"]}
-            ]
-        else:  # hard
-            self.servers = [
-                {"id": "server-1", "status": "RUNNING", "cpu": 50, "latency": 20, "dependencies": []},
-                {"id": "server-2", "status": "ERROR", "cpu": 95, "latency": 200, "dependencies": []},
-                {"id": "server-3", "status": "ERROR", "cpu": 90, "latency": 180, "dependencies": ["server-2"]},
-                {"id": "server-4", "status": "ERROR", "cpu": 88, "latency": 160, "dependencies": ["server-3"]}
-            ]
-        
-        return {
-            "servers": [s.copy() for s in self.servers],
-            "cpu": 50,
-            "memory": 50,
-            "service_status": "down",
-            "active_incidents": sum(1 for s in self.servers if s["status"] == "ERROR"),
-            "diagnosed": False
-        }
-    
-    def parse_action(self, action):
-        """Parse any action format to dict"""
-        if isinstance(action, dict):
-            if "action_type" in action and "target" in action:
-                return action
-            if "command" in action:
-                return {"action_type": action["command"].lower(), "target": action.get("server_id", "service")}
-            return action
-        if isinstance(action, str):
-            parts = action.lower().strip().split(maxsplit=1)
-            if len(parts) >= 2:
-                return {"action_type": parts[0], "target": parts[1]}
-            return {"action_type": parts[0] if parts else "unknown", "target": "service"}
-        return {"action_type": "unknown", "target": "unknown"}
-    
+        self.diff = "easy"; self.steps = 0
+        self.cpu = 60; self.mem = 40; self.svc = "down"; self.inc = 1; self.diag = False
+
+    def reset(self, d="easy"):
+        self.diff = d.lower(); self.steps = 0
+        if d == "easy":   self.cpu,self.mem,self.svc,self.inc,self.diag = 60,40,"down",1,False
+        elif d == "medium": self.cpu,self.mem,self.svc,self.inc,self.diag = 95,80,"slow",2,False
+        else:               self.cpu,self.mem,self.svc,self.inc,self.diag = 99,99,"down",3,False
+
     def step(self, action):
-        """Execute action and return (state, reward, done, info)"""
-        self.step_count += 1
-        
-        # Parse action safely
-        act = self.parse_action(action)
-        a_type = act.get("action_type", "").lower()
-        
-        reward = 0.25  # Default
+        self.steps += 1
+        a = str(action).lower()
+        r = 0.25
         done = False
-        
-        # Find ERROR servers
-        error_servers = [s for s in self.servers if s.get("status") == "ERROR"]
-        
-        if "restart" in a_type:
-            if error_servers:
-                target = error_servers[0]
-                # Check dependencies
-                deps = target.get("dependencies", [])
-                deps_ok = all(
-                    any(s.get("id") == d and s.get("status") == "RUNNING" for s in self.servers)
-                    for d in deps
-                )
-                
-                if not deps_ok and deps:
-                    reward = -2.0
-                else:
-                    target["status"] = "RUNNING"
-                    target["cpu"] = 50
-                    target["latency"] = 20
-                    reward = 2.0
-                    
-                    # Check if all running now
-                    if all(s.get("status") == "RUNNING" for s in self.servers):
-                        reward += 10.0
-                        done = True
-            else:
-                reward = -1.0
-        
-        elif "scale" in a_type:
-            reward = 0.75
-            for s in self.servers:
-                if s.get("status") == "RUNNING":
-                    s["cpu"] = max(40, s.get("cpu", 100) - 30)
-        
-        elif "diagnose" in a_type:
-            reward = 0.65
-        
-        elif "clear" in a_type:
-            reward = 0.55
-            for s in self.servers:
-                if s.get("status") == "RUNNING":
-                    s["cpu"] = max(30, s.get("cpu", 100) - 40)
-        
-        # Max steps
-        if self.step_count >= 10:
-            done = True
-        
-        # CRITICAL: Ensure reward is strictly 0-1
-        if reward <= 0.0:
-            reward = 0.01
-        if reward >= 1.0:
-            reward = 0.99
-        
-        active = sum(1 for s in self.servers if s.get("status") == "ERROR")
-        
-        state = {
-            "servers": [s.copy() for s in self.servers],
-            "cpu": 50,
-            "memory": 50,
-            "service_status": "healthy" if active == 0 else "down",
-            "active_incidents": active,
-            "diagnosed": True
-        }
-        
-        return state, reward, done, {"step_result": {"score_change": reward}}
+        if "restart" in a and "service" in a:
+            if self.svc in ["down","slow"]: self.svc="healthy"; self.inc=max(0,self.inc-1); r=0.85
+            else: r=0.25
+        elif "scale" in a and "cpu" in a:
+            if self.cpu > 80: self.cpu=40; self.inc=max(0,self.inc-1); r=0.75
+            else: r=0.25
+        elif "clear" in a and "memory" in a:
+            if self.mem > 80: self.mem=30; self.inc=max(0,self.inc-1); r=0.65
+            else: r=0.25
+        elif "diagnose" in a:
+            if not self.diag: self.diag=True; r=0.55
+            else: r=0.25
+        else: r=0.25
+        if self.svc=="healthy" and self.cpu<=70 and self.mem<=70 and self.inc==0: done=True
+        if self.steps >= 10: done=True
+        return r, done
 
-# Global environment
-env = SimpleEnv()
+env = Env()
 
-# =============================================================================
-# API ENDPOINTS
-# =============================================================================
-
-@app.get("/")
+@app.get("/"); 
 def home():
-    try:
-        index = os.path.join(STATIC_DIR, "index.html")
-        if os.path.exists(index):
-            return FileResponse(index)
-    except:
-        pass
-    return {"status": "CloudOps API running", "endpoints": ["/reset", "/step", "/health", "/evaluate"]}
+    f = os.path.join(STATIC_DIR,"index.html")
+    return FileResponse(f) if os.path.exists(f) else {"status":"ok"}
 
 @app.get("/health")
-def health():
-    return {"status": "ok"}
+def health(): return {"status":"ok"}
+
+@app.get("/reset")
+def reset_get(): return {"info":"POST /reset with {difficulty}"}
 
 @app.post("/reset")
-def reset(data: Dict[str, Any] = Body(default={})):
+def reset(data: dict = Body(default={})):
     global current_state
-    try:
-        difficulty = data.get("difficulty", "easy")
-        if difficulty not in ["easy", "medium", "hard"]:
-            difficulty = "easy"
-        
-        current_state = env.reset(difficulty)
-        
-        return {
-            "observation": {"servers": current_state.get("servers", [])},
-            "state": current_state,
-            "reward": 0.0,
-            "done": False,
-            "info": {"msg": "Environment reset successful"}
-        }
-    except Exception as e:
-        print(f"Reset error: {e}\n{traceback.format_exc()}")
-        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+    d = data.get("difficulty","easy")
+    if d not in ["easy","medium","hard"]: d="easy"
+    env.reset(d)
+    current_state = {"cpu":env.cpu,"memory":env.mem,"service_status":env.svc,"active_incidents":env.inc,"diagnosed":env.diag}
+    return {"state":current_state,"reward":0.5,"done":False,"info":{"msg":"reset ok"}}
 
 @app.post("/step")
-def step(data: Dict[str, Any] = Body(default={})):
+def step(data: dict = Body(default={})):
     global current_state
+    action = data.get("action")
+    if not action: raise HTTPException(400,"Missing action")
     try:
-        action = data.get("action")
-        if action is None:
-            return JSONResponse(status_code=400, content={"status": "error", "message": "Missing action"})
-        
-        # Execute step - env.step handles all action parsing
-        state, reward, done, info = env.step(action)
-        current_state = state
-        
-        # Normalize reward
-        safe_r = safe_reward(reward)
-        
-        return {
-            "state": state,
-            "reward": safe_r,
-            "done": done,
-            "info": info
-        }
-        
+        r, done = env.step(action)
+        safe_r = safe(r)
+        current_state = {"cpu":env.cpu,"memory":env.mem,"service_status":env.svc,"active_incidents":env.inc,"diagnosed":env.diag}
+        return {"state":current_state,"reward":safe_r,"done":done,"info":{"score_change":safe_r}}
     except Exception as e:
-        error_detail = f"Step error: {str(e)}\n{traceback.format_exc()}"
-        print(error_detail)
-        return JSONResponse(status_code=500, content={"status": "error", "message": str(e), "detail": error_detail})
+        return JSONResponse(500,{"status":"error","message":str(e)})
 
 @app.get("/state")
-def get_state():
-    return {"state": current_state}
+def get_state(): return {"state":current_state}
+
+@app.get("/incident")
+def incident(difficulty:str="easy"):
+    m={"easy":"URGENT: API gateway down (502).","medium":"WARNING: CPU 95%, Memory 85%.","hard":"CRITICAL: Cascading failure."}
+    return {"text":m.get(difficulty,m["easy"])}
+
+@app.get("/simulate_agent")
+def simulate(difficulty:str="easy"):
+    m={"easy":["restart service"],"medium":["scale cpu","clear memory"],"hard":["diagnose system","scale cpu","restart service","clear memory"]}
+    return {"actions":m.get(difficulty,["restart service"])}
 
 @app.post("/evaluate")
-def evaluate(data: Dict[str, Any] = Body(default={})):
+def evaluate(data: dict = Body(default={})):
     try:
-        actions = data.get("actions", [])
-        if not actions:
-            raw = data.get("response", "")
-            if raw:
-                actions = [a.strip() for a in raw.split('\n') if a.strip()]
-        
-        difficulty = data.get("difficulty", "easy")
-        env.reset(difficulty)
-        
-        total_reward = 0.0
-        step_count = 0
-        
-        for action in actions[:10]:
-            state, reward, done, info = env.step(action)
-            total_reward += reward
-            step_count += 1
-            if done:
-                break
-        
-        final_score = safe_reward(total_reward / max(step_count, 1))
-        
-        responses_log.append({
-            "id": str(uuid.uuid4()),
-            "author_name": data.get("author_name", "Anonymous"),
-            "author_email": data.get("author_email", "none@example.com"),
-            "response": "\n".join(actions),
-            "score": final_score,
-            "difficulty": difficulty,
-            "timestamp": datetime.utcnow().isoformat()
-        })
-        
-        return {
-            "status": "success",
-            "final_score": final_score,
-            "final_verdict": "RESOLVED" if state.get("active_incidents", 0) == 0 else "PARTIAL",
-            "root_cause": "Service restored"
-        }
-        
+        actions = data.get("actions") or [a.strip() for a in data.get("response","").split("\n") if a.strip()]
+        d = data.get("difficulty","easy")
+        env.reset(d)
+        total = 0.0; n = 0
+        for a in actions[:10]:
+            r,done = env.step(a); total+=r; n+=1
+            if done: break
+        score = safe(total/max(n,1))
+        responses_log.append({"id":str(uuid.uuid4()),"author_name":data.get("author_name","Anonymous"),"author_email":data.get("author_email","none@example.com"),"score":score,"difficulty":d,"timestamp":datetime.utcnow().isoformat()})
+        return {"status":"success","final_score":score,"final_verdict":"RESOLVED" if env.inc==0 else "PARTIAL","step_results":[],"root_cause":"Incident resolved","friendly_rec":""}
     except Exception as e:
-        print(f"Evaluate error: {e}\n{traceback.format_exc()}")
-        return {"status": "error", "message": str(e), "final_score": 0.5}
+        return {"status":"error","message":str(e),"final_score":0.5}
 
 @app.get("/leaderboard")
-def get_leaderboard():
-    try:
-        best_scores = {}
-        for r in responses_log:
-            email = r.get("author_email", "unknown")
-            if email not in best_scores or r.get("score", 0) > best_scores[email].get("score", 0):
-                hash_tag = hashlib.sha256(email.encode()).hexdigest()[:5].upper()
-                best_scores[email] = {"user": f"Operative_{hash_tag}", "score": r.get("score", 0.5)}
-        
-        sorted_board = sorted(best_scores.values(), key=lambda x: x["score"], reverse=True)
-        return {"leaderboard": sorted_board[:5]}
-    except Exception as e:
-        return {"leaderboard": [], "error": str(e)}
+def leaderboard():
+    best={}
+    for r in responses_log:
+        e=r["author_email"]
+        if e not in best or r["score"]>best[e]["score"]:
+            best[e]={"user":f"Op_{hashlib.sha256(e.encode()).hexdigest()[:5].upper()}","score":r["score"]}
+    return {"leaderboard":sorted(best.values(),key=lambda x:x["score"],reverse=True)[:5]}
 
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=7860)
+def main():
+    import uvicorn; uvicorn.run("app:app",host="0.0.0.0",port=7860)
+
+if __name__=="__main__": main()
