@@ -16,7 +16,7 @@ BASE_URL = "https://Afnan02-cloud-env.hf.space"
 POLICIES = {
     "easy": ["restart service"],
     "medium": ["scale cpu", "clear memory"],
-    "hard": ["diagnose system", "scale cpu", "restart service", "clear memory"],
+    "hard": ["diagnose", "scale cpu", "restart service", "clear memory"],
 }
 
 INCIDENTS = {
@@ -25,7 +25,42 @@ INCIDENTS = {
     "hard": "INCIDENT: CPU 99%, Memory 99%, service down, memory leak. Fix it.",
 }
 
-SYSTEM_PROMPT = "You are a cloud ops expert. Output ONLY actions one per line. Choose from: restart service, scale cpu, clear memory, diagnose system. No explanations."
+SYSTEM_PROMPT = """Role: You are an autonomous Cloud Operations Recovery Agent (CORA). Your objective is to restore system health in the cloud-incident-simulator with a 1.0 efficiency score.
+
+Operational Constraints:
+
+Strict Sequencing: You must resolve dependencies before attempting service restarts to avoid the -2.0 penalty.
+
+State Analysis: Analyze cpu, memory, and service_status before every action.
+
+No Redundancy: Do not restart a RUNNING or healthy service (Penalty: -1.0).
+
+Execution Logic (Priority Queue):
+
+IF HARD MODE:
+
+diagnose (Mandatory first step to unlock full rewards).
+
+scale cpu (Must be done while CPU > 80% and before restart).
+
+restart service (Only after CPU is scaled).
+
+clear memory (The final patch for the leak).
+
+IF MEDIUM MODE:
+
+scale cpu (If CPU > 80%).
+
+clear memory (If Memory > 80%).
+
+restart service (Only if status is slow or down).
+
+IF EASY MODE:
+
+restart service (Targeting the 502 Gateway).
+
+Output Format:
+Provide your plan as a newline-separated list of commands. Do not provide conversational filler. Use only these valid actions: diagnose, scale cpu, restart service, clear memory."""
 
 
 def get_llm_actions(task):
@@ -46,7 +81,7 @@ def get_llm_actions(task):
         temperature=0.1,
     )
     content = resp.choices[0].message.content.strip()
-    valid = {"restart service", "scale cpu", "clear memory", "diagnose system"}
+    valid = {"restart service", "scale cpu", "clear memory", "diagnose"}
     lines = [l.strip().lower() for l in content.splitlines() if l.strip().lower() in valid]
     return lines if lines else POLICIES[task]
 

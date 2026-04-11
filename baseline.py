@@ -17,7 +17,7 @@ def run_random_baseline():
         "restart service",
         "scale cpu",
         "clear memory",
-        "diagnose system"
+        "diagnose"
     ]
     
     total_score = 0.0
