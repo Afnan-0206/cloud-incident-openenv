@@ -1,4 +1,4 @@
-from environment import CloudEnv
+﻿from environment import CloudEnv
 from typing import List, Dict, Any
 
 def grade_scenario(env: CloudEnv, actions_str: List[str]) -> Dict[str, Any]:

@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+﻿from pydantic import BaseModel
 from typing import Dict, Any, Tuple, List
 
 class CloudState(BaseModel):
@@ -172,7 +172,7 @@ class CloudEnv:
             if a_type == "restart" and "service" in target:
                 if self._state.service_status in ["down", "slow"]:
                     self._state.service_status = "healthy"
-                    reward += 1.0
+                    reward += 0.85
                     self._state.active_incidents = 0
                     info["feedback"] = "Excellent. The main API gateway is successfully brought back online."
                     info["correct"] = True
