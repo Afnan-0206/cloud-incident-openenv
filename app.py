@@ -133,7 +133,7 @@ def evaluate(data: dict = Body(default={})):
         
         env.reset(difficulty)
         result = grade_scenario(env, actions)
-        score = max(0.0, min(1.0, result.get("final_score", 0.0)))
+        score = max(0.01, min(0.99, result.get("final_score", 0.01)))
         
         run_record = {
             "id": str(uuid.uuid4()),

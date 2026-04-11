@@ -70,8 +70,8 @@ def grade_scenario(env: CloudEnv, actions_str: List[str]) -> Dict[str, Any]:
     if verdict != "RESOLVED" and last_recommendations:
         friendly_rec = f"Recommended: {' then '.join(last_recommendations)} to fully resolve the core issue."
 
-    # Clamp the score between 0.0 and 1.0 based on OpenEnv spec
-    final_score = round(max(0.0, min(1.0, total_score)), 2)
+    # Clamp the score between 0.01 and 0.99 based on OpenEnv spec
+    final_score = round(max(0.01, min(0.99, total_score)), 2)
     
     return {
         "final_score": final_score,
