@@ -1,4 +1,4 @@
-import os
+﻿import os
 import sys
 import argparse
 import requests
@@ -64,7 +64,7 @@ def get_llm_actions(task):
 
 
 def clamp(score):
-    return max(0.01, min(0.99, round(score, 4)))
+    return max(0.05, min(0.95, round(score, 4)))
 
 
 def run_task(task):
