@@ -9,15 +9,15 @@ app:
 tasks:
   - id: easy
     description: Resolve API gateway 502 Bad Gateway error
-    grader: graders:EasyGrader
+    grader: grader:EasyGrader
 
   - id: medium
     description: Resolve high CPU and memory resource exhaustion
-    grader: graders:MediumGrader
+    grader: grader:MediumGrader
 
   - id: hard
     description: Resolve cascading failure with memory leak
-    grader: graders:HardGrader
+    grader: grader:HardGrader
 
 actions:
   - action_type
