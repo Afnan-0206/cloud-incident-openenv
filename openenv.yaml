@@ -1,5 +1,23 @@
 name: cloud-incident-simulator
 description: Production-grade cloud operator training simulator evaluating complex diagnostic logic and system recovery.
+spec_version: "1.0"
+
+app:
+  type: http
+  url: https://Afnan02-cloud-env.hf.space
+
+tasks:
+  - id: easy
+    description: Resolve API gateway 502 Bad Gateway error
+    grader: graders:EasyGrader
+
+  - id: medium
+    description: Resolve high CPU and memory resource exhaustion
+    grader: graders:MediumGrader
+
+  - id: hard
+    description: Resolve cascading failure with memory leak
+    grader: graders:HardGrader
 
 actions:
   - action_type
