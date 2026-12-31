@@ -1,4 +1,153 @@
-﻿<!DOCTYPE html><html><head><title>CloudOps</title></head><body style="background:#0f1117;color:#fff;font-family:sans-serif;padding:40px">
-<h1 style="color:#00c896">CloudOps Incident Response Simulator</h1>
-<p>API Endpoints: POST /reset | POST /step | GET /state | GET /health</p>
-</body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Practice cloud incident recovery in a simulated environment.">
+<title>CloudOps Responder — Incident simulator</title>
+<style>
+:root{color-scheme:light;--paper:#f3f2ed;--surface:#fff;--ink:#182522;--muted:#53655d;--line:#d7ded7;--brand:#176449;--deep:#123d30;--alert:#9c4727;--focus:#2469c4;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);line-height:1.55}a{color:var(--brand)}button,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.56;cursor:not-allowed}a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid var(--focus);outline-offset:3px}header{background:var(--surface);border-bottom:1px solid var(--line)}.topbar{max-width:1120px;margin:auto;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.brand{font-weight:750;letter-spacing:-.03em}.mark{display:inline-block;background:var(--brand);border-radius:6px;color:white;padding:3px 8px;margin-right:8px;font-size:.85rem}.nav{display:flex;gap:18px;font-size:.9rem}.nav a{font-weight:600}.wrap{max-width:1120px;margin:auto;padding:32px 24px 48px}.intro{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:24px;align-items:center;margin-bottom:28px}.eyebrow{text-transform:uppercase;letter-spacing:.1em;font-size:.73rem;font-weight:750;color:var(--brand)}h1{font-size:clamp(2rem,5vw,3.3rem);line-height:1.04;letter-spacing:-.055em;margin:.4rem 0 .85rem}h2{font-size:1.25rem;letter-spacing:-.02em;margin:0 0 10px}p{margin:0 0 12px;color:var(--muted)}.intro p{font-size:1.06rem;max-width:58ch}.note{background:#e5ece4;border:1px solid #cfdbce;border-radius:14px;padding:20px;font-size:.9rem;color:var(--deep)}.note strong{display:block;margin-bottom:5px;color:var(--deep)}.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:18px}.card{background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:22px;min-width:0;box-shadow:0 1px 1px #18252208}.step-label{font-size:.77rem;text-transform:uppercase;letter-spacing:.075em;color:var(--brand);font-weight:750;margin-bottom:8px}.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.field{display:grid;gap:5px;min-width:160px;flex:1}label{font-size:.83rem;font-weight:700}select{border:1px solid #9cafa2;background:var(--surface);color:var(--ink);border-radius:9px;padding:10px 12px;width:100%;min-height:44px}.primary,.action{border-radius:9px;padding:10px 15px;font-weight:650;min-height:44px}.primary{background:var(--brand);color:white;border:1px solid var(--brand)}.primary:not(:disabled):hover{background:var(--deep)}.incident{border-left:4px solid var(--brand);padding:14px 16px;background:#f0f5ee;border-radius:5px;margin:20px 0 0}.incident small{display:block;color:var(--muted);margin-bottom:3px;font-weight:600}.incident strong{display:block;overflow-wrap:anywhere}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric{background:#f6f7f3;border:1px solid var(--line);padding:12px;border-radius:10px;min-width:0}.metric span{font-size:.77rem;color:var(--muted);display:block}.metric b{font-size:1.35rem;letter-spacing:-.035em;overflow-wrap:anywhere}.metric progress{width:100%;height:8px;margin-top:8px;accent-color:var(--brand)}.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.action{background:#f4f7f2;color:var(--deep);border:1px solid var(--line);text-align:left}.action:not(:disabled):hover{border-color:var(--brand);background:#e2ece1}.status{min-height:1.55em;margin:15px 0 0;font-size:.93rem;color:var(--muted)}.status[data-error=true]{color:var(--alert);font-weight:650}.head-row{display:flex;gap:10px;justify-content:space-between;align-items:start;flex-wrap:wrap}.chip{background:#e6eee5;color:var(--deep);font-weight:650;font-size:.8rem;border-radius:999px;padding:4px 10px}.history{padding:0;margin:12px 0 0;list-style:none;display:grid;gap:9px}.history li{border-bottom:1px solid var(--line);padding:10px 0;display:flex;gap:12px;justify-content:space-between;align-items:start}.history li:first-child:last-child{border:0}.history b{display:block;font-size:.94rem}.history small{color:var(--muted);display:block;overflow-wrap:anywhere}.reward{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;color:var(--brand)}.foot{font-size:.83rem;color:var(--muted);margin-top:22px}.foot a{font-weight:600}
+@media(max-width:700px){.wrap{padding:22px 16px 36px}.topbar{padding:14px 16px}.intro,.grid{grid-template-columns:1fr}.intro{gap:12px}.card{padding:17px}.controls .primary{width:100%}}@media(max-width:340px){.actions,.metrics{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="topbar"><div class="brand"><span class="mark" aria-hidden="true">CO</span>CloudOps Responder</div><nav aria-label="Resources" class="nav"><a href="/docs">API reference</a><a href="/health">API health</a></nav></div></header>
+<main class="wrap">
+<section class="intro" aria-labelledby="page-title">
+<div><div class="eyebrow">Incident recovery simulator</div><h1 id="page-title">Learn to recover a cloud service.</h1><p>Choose a scenario, inspect the virtual infrastructure, then try recovery actions and see how the environment responds.</p></div>
+<aside class="note"><strong>Practice environment only</strong>This console uses a local API simulator, not real cloud infrastructure. A server instance shares one episode, so run your own instance for isolated practice.</aside>
+</section>
+<div class="grid">
+<section class="card" aria-labelledby="scenario-heading"><div class="step-label">01 · Select a scenario</div><h2 id="scenario-heading">Start a new episode</h2><p>Reset clears the current server episode and starts the selected difficulty.</p>
+<div class="controls"><div class="field"><label for="difficulty">Incident difficulty</label><select id="difficulty"><option value="easy">Easy — service outage</option><option value="medium">Medium — resource pressure</option><option value="hard">Hard — cascading failure</option></select></div><button id="reset" class="primary" type="button">Start / reset</button></div>
+<div class="incident"><small>Incident description</small><strong id="incident-text">Start an episode to see the incident.</strong></div>
+</section>
+<section class="card" aria-labelledby="state-heading"><div class="head-row"><div><div class="step-label">02 · Observe</div><h2 id="state-heading">Infrastructure status</h2></div><span class="chip" id="episode-status">Not started</span></div>
+<div class="metrics">
+<div class="metric"><span>CPU usage</span><b id="cpu">—</b><progress id="cpu-bar" max="100" value="0" aria-label="CPU usage" hidden></progress></div>
+<div class="metric"><span>Memory usage</span><b id="memory">—</b><progress id="memory-bar" max="100" value="0" aria-label="Memory usage" hidden></progress></div>
+<div class="metric"><span>Service status</span><b id="service">—</b></div><div class="metric"><span>Active incidents</span><b id="active">—</b></div>
+</div><p class="status" id="diagnosis">Diagnosis: not available</p>
+</section>
+<section class="card" aria-labelledby="actions-heading"><div class="step-label">03 · Act</div><h2 id="actions-heading">Recovery actions</h2><p>Actions affect simulated state; their success depends on the current incident.</p>
+<div class="actions"><button class="action" type="button" data-action="diagnose system" disabled>Diagnose system</button><button class="action" type="button" data-action="scale cpu" disabled>Scale CPU</button><button class="action" type="button" data-action="restart service" disabled>Restart service</button><button class="action" type="button" data-action="clear memory" disabled>Clear memory</button></div>
+<p class="status" id="feedback" role="status" aria-live="polite">Start an episode to enable recovery actions.</p>
+</section>
+<section class="card" aria-labelledby="history-heading"><div class="step-label">04 · Review</div><h2 id="history-heading">Action history</h2><p>Compare the API-reported reward and state after each action.</p><ol id="history" class="history" aria-label="Episode action history"><li id="empty-history"><small>No actions yet.</small></li></ol></section>
+</div>
+<p class="foot">For automation experiments, use the <a href="/docs">interactive API documentation</a>. Step rewards are simulator feedback, not a validated benchmark score.</p>
+</main>
+<script>
+(() => {
+  const get = id => document.getElementById(id);
+  const actions = [...document.querySelectorAll("[data-action]")];
+  let busy = false, started = false, done = false, count = 0;
+  function syncControls() {
+    get("reset").disabled = busy;
+    get("difficulty").disabled = busy;
+    actions.forEach(button => button.disabled = busy || !started || done);
+  }
+  function feedback(message, error = false) {
+    get("feedback").textContent = message;
+    get("feedback").dataset.error = String(error);
+  }
+  function renderState(state) {
+    if (!state || typeof state !== "object") return;
+    for (const key of ["cpu", "memory"]) {
+      const value = state[key];
+      const valid = typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+      get(key).textContent = valid ? value + "%" : "—";
+      get(key + "-bar").hidden = !valid;
+      if (valid) get(key + "-bar").value = value;
+    }
+    get("service").textContent = typeof state.service_status === "string" ? state.service_status : "—";
+    get("active").textContent = typeof state.active_incidents === "number" ? String(state.active_incidents) : "—";
+    get("diagnosis").textContent = "Diagnosis: " + (state.diagnosed === true ? "complete" : state.diagnosed === false ? "not performed" : "not available");
+  }
+  async function request(path, body) {
+    const response = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error("Simulator returned HTTP " + response.status + ".");
+    return response.json();
+  }
+  async function reset() {
+    if (busy) return;
+    busy = true;
+    started = false;
+    done = false;
+    syncControls();
+    get("episode-status").textContent = "Starting…";
+    feedback("Starting the selected incident…");
+    const difficulty = get("difficulty").value;
+    try {
+      const data = await request("/reset", { difficulty });
+      renderState(data.state);
+      get("history").replaceChildren();
+      const empty = document.createElement("li");
+      const text = document.createElement("small");
+      text.textContent = "No actions yet.";
+      empty.id = "empty-history";
+      empty.append(text);
+      get("history").append(empty);
+      count = 0;
+      done = data.done === true;
+      started = true;
+      get("episode-status").textContent = done ? "Episode complete" : "Episode active";
+      get("incident-text").textContent = "Selected scenario: " + difficulty + ".";
+      try {
+        const incident = await request("/incident?difficulty=" + encodeURIComponent(difficulty));
+        if (typeof incident.text === "string") get("incident-text").textContent = incident.text;
+      } catch (_) { /* Reset succeeded; keep the selected scenario visible. */ }
+      feedback(done ? "This episode is complete. Reset to try another." : "Choose a recovery action.");
+    } catch (err) {
+      get("episode-status").textContent = "Start failed";
+      feedback("Could not start an episode. " + err.message + " Try again.", true);
+    } finally { busy = false; syncControls(); }
+  }
+  function addHistory(action, data) {
+    const empty = get("empty-history");
+    if (empty) empty.remove();
+    const row = document.createElement("li");
+    const details = document.createElement("div");
+    const title = document.createElement("b");
+    title.textContent = count + ". " + action;
+    const result = document.createElement("small");
+    const state = data.state || {};
+    result.textContent = "Service: " + (state.service_status ?? "—") + " · Active incidents: " + (state.active_incidents ?? "—");
+    const reward = document.createElement("span");
+    reward.className = "reward";
+    reward.textContent = typeof data.reward === "number" ? "Reward " + data.reward.toFixed(2) : "Reward unavailable";
+    details.append(title, result);
+    row.append(details, reward);
+    get("history").prepend(row);
+  }
+  async function step(action) {
+    if (busy || !started || done) return;
+    busy = true;
+    syncControls();
+    feedback("Applying " + action + "…");
+    try {
+      const data = await request("/step", { action });
+      count++;
+      renderState(data.state);
+      addHistory(action, data);
+      done = data.done === true;
+      get("episode-status").textContent = done ? "Episode complete" : "Episode active";
+      if (done) feedback("Episode ended. Check the infrastructure status or reset to try again.");
+      else feedback("Action recorded. Compare the new state and choose the next action.");
+    } catch (err) {
+      feedback("Action could not be confirmed. " + err.message + " Reset before continuing if state may have changed.", true);
+      // A response failure could hide a successful mutation; force reset instead of retrying.
+      started = false;
+      get("episode-status").textContent = "Reset needed";
+    } finally { busy = false; syncControls(); }
+  }
+  get("reset").addEventListener("click", reset);
+  actions.forEach(button => button.addEventListener("click", () => step(button.dataset.action)));
+  syncControls();
+})();
+</script>
+</body>
+</html>
