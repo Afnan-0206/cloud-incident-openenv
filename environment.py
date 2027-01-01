@@ -1,5 +1,18 @@
-﻿from pydantic import BaseModel
-from typing import Dict, Any, Tuple, List
+"""Deterministic, shared transition engine for local and HTTP simulations."""
+from math import isfinite
+from typing import Any, Dict, List, Tuple
+from pydantic import BaseModel, Field
+
+RECOVERY_ACTIONS = {
+    "easy": ("restart service",),
+    "medium": ("scale cpu", "clear memory"),
+    "hard": ("diagnose system", "scale cpu", "restart service", "clear memory"),
+}
+INITIAL = {
+    "easy": (60, 40, "down", 1),
+    "medium": (95, 80, "slow", 2),
+    "hard": (99, 99, "down", 3),
+}
 
 class CloudState(BaseModel):
     cpu: int
@@ -15,117 +28,99 @@ class CloudAction(BaseModel):
 class StepResult(BaseModel):
     action_str: str
     is_correct: bool
-    is_partial: bool
+    is_partial: bool = False
     score_change: float
     feedback: str
-    recommended_next: List[str] = []
+    recommended_next: List[str] = Field(default_factory=list)
 
-def _safe(r: float) -> float:
-    return round(max(0.01, min(0.99, float(r))), 4)
+def _safe(reward: float) -> float:
+    value = float(reward)
+    return round(max(0.01, min(0.99, value)), 4) if isfinite(value) else 0.01
 
 class CloudEnv:
     def __init__(self):
-        self._state = None
-        self.history: List[StepResult] = []
-        self.difficulty = "easy"
-        self.step_count = 0
         self.max_steps = 10
         self.reset()
 
     def reset(self, difficulty: str = "easy") -> Dict[str, Any]:
-        self.difficulty = difficulty.lower()
+        difficulty = str(difficulty).lower()
+        if difficulty not in INITIAL:
+            raise ValueError("difficulty must be easy, medium, or hard")
+        self.difficulty = difficulty
         self.step_count = 0
-        self.history = []
-        
-        if self.difficulty == "easy":
-            self._state = CloudState(cpu=60, memory=40, service_status="down", active_incidents=1)
-        elif self.difficulty == "medium":
-            self._state = CloudState(cpu=95, memory=80, service_status="slow", active_incidents=2)
-        else:
-            self._state = CloudState(cpu=99, memory=99, service_status="down", active_incidents=3, diagnosed=False)
-        
+        self.history: List[StepResult] = []
+        self.done = False
+        cpu, memory, service, active = INITIAL[difficulty]
+        self._state = CloudState(cpu=cpu, memory=memory, service_status=service, active_incidents=active)
         return {
-            "observation": {"servers": [self._state.model_dump()], "status": self._state.service_status},
-            "reward": _safe(0.0),  # 🔥 FIXED
-            "done": False,
-            "info": {"msg": f"Environment reset to {self.difficulty}"}
+            "observation": {"servers": [self.state().model_dump()], "status": service},
+            "reward": _safe(0), "done": False,
+            "info": {"msg": f"Environment reset to {difficulty}"},
         }
 
     def state(self) -> CloudState:
-        return self._state
+        return self._state.model_copy()
 
-    def parse_action(self, action_str: Any) -> CloudAction:
-        parts = str(action_str).lower().strip().split(maxsplit=1)
-        if len(parts) == 2:
-            return CloudAction(action_type=parts[0], target=parts[1])
-        elif len(parts) == 1:
-            return CloudAction(action_type=parts[0], target="system")
-        return CloudAction(action_type="unknown", target="unknown")
+    @property
+    def resolved(self) -> bool:
+        s = self._state
+        return s.service_status == "healthy" and s.cpu <= 70 and s.memory <= 70 and s.active_incidents == 0
+
+    def parse_action(self, action_input: Any) -> CloudAction:
+        if isinstance(action_input, CloudAction):
+            action_input = f"{action_input.action_type} {action_input.target}"
+        elif isinstance(action_input, dict):
+            action_input = f"{action_input.get('action_type', '')} {action_input.get('target', '')}"
+        parts = str(action_input).lower().strip().split(maxsplit=1)
+        return CloudAction(action_type=parts[0] if parts else "unknown", target=parts[1] if len(parts) == 2 else "system")
+
+    def next_actions(self) -> List[str]:
+        return [a for a in RECOVERY_ACTIONS[self.difficulty]
+                if not any(step.action_str == a and step.is_correct for step in self.history)]
 
     def step(self, action_input: Any) -> Tuple[CloudState, float, bool, Dict[str, Any]]:
-        self.step_count += 1
         action = self.parse_action(action_input)
-        
-        reward = 0.15
-        done = False
-        info = {"feedback": "Action ineffective.", "correct": False, "partial": False, "recommended_next": []}
-
-        a_type = action.action_type
-        target = action.target
-
-        if self.difficulty == "hard":
-            if a_type == "diagnose":
-                if not self._state.diagnosed:
-                    self._state.diagnosed = True
-                    reward = 0.25
-                    info.update({"feedback": "Diagnosed.", "correct": True})
-            elif a_type == "scale" and "cpu" in target:
-                if self._state.diagnosed:
-                    self._state.cpu = 40
-                    reward = 0.35
-            elif a_type == "restart" and "service" in target:
-                if self._state.cpu <= 70:
-                    self._state.service_status = "healthy"
-                    reward = 0.35
-            elif a_type == "clear" and "memory" in target:
-                if self._state.service_status == "healthy":
-                    self._state.memory = 30
-                    self._state.active_incidents = 0
-                    reward = 0.45
-
+        label = f"{action.action_type} {action.target}"
+        if self.done:
+            result = StepResult(action_str=label, is_correct=False, score_change=0.01,
+                                feedback="Episode terminated; reset before another step.")
+            return self.state(), result.score_change, True, {"step_result": result.model_dump()}
+        self.step_count += 1
+        s = self._state
+        correct = False
+        if self.difficulty == "easy":
+            if label == "restart service" and s.service_status != "healthy":
+                s.service_status = "healthy"
+                s.active_incidents = 0
+                correct = True
         elif self.difficulty == "medium":
-            if a_type == "scale" and "cpu" in target:
-                self._state.cpu = 40
-                reward = 0.45
-            elif a_type == "clear" and "memory" in target:
-                self._state.memory = 30
-                reward = 0.45
-            elif a_type == "restart":
-                reward = 0.25
-
+            if label == "scale cpu" and s.cpu > 70:
+                s.cpu = 40
+                correct = True
+            elif label == "clear memory" and s.memory > 70:
+                s.memory = 30
+                correct = True
+            s.active_incidents = int(s.cpu > 70) + int(s.memory > 70)
+            if s.active_incidents == 0:
+                s.service_status = "healthy"
         else:
-            if a_type == "restart" and "service" in target:
-                self._state.service_status = "healthy"
-                self._state.active_incidents = 0
-                reward = 0.95
-
-        if self._state.service_status == "healthy" and self._state.active_incidents == 0:
-            done = True
-
-        if self.step_count >= self.max_steps:
-            done = True
-
-        safe_r = _safe(reward)
-
-        step_res = StepResult(
-            action_str=f"{a_type} {target}",
-            is_correct=info["correct"],
-            is_partial=info["partial"],
-            score_change=safe_r,
-            feedback=info["feedback"],
-            recommended_next=info["recommended_next"]
-        )
-
-        self.history.append(step_res)
-
-        return self._state, safe_r, done, {"step_result": step_res.model_dump()}
+            if label == "diagnose system" and not s.diagnosed:
+                s.diagnosed = True
+                correct = True
+            elif label == "scale cpu" and s.diagnosed and s.cpu > 70:
+                s.cpu = 40
+                correct = True
+            elif label == "restart service" and s.cpu <= 70 and s.service_status != "healthy":
+                s.service_status = "healthy"
+                correct = True
+            elif label == "clear memory" and s.service_status == "healthy" and s.memory > 70:
+                s.memory = 30
+                correct = True
+            s.active_incidents = int(s.cpu > 70) + int(s.memory > 70) + int(s.service_status != "healthy")
+        self.done = self.resolved or self.step_count >= self.max_steps
+        reward = _safe(0.95 if self.resolved else 0.65 if correct else 0.05)
+        result = StepResult(action_str=label, is_correct=correct, score_change=reward,
+                            feedback="Recovery action applied." if correct else "Action ineffective or out of sequence.")
+        self.history.append(result)
+        result.recommended_next = [] if self.done else self.next_actions()[:1]
+        return self.state(), reward, self.done, {"step_result": result.model_dump()}
