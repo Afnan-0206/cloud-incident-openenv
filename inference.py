@@ -1,60 +1,46 @@
-﻿import os, sys, argparse
-from openai import OpenAI
+"""Agent execution with optional explicitly configured model proxy and real episode scores."""
+import argparse
+import os
+import sys
+from environment import CloudEnv
+from grader import grade_environment
 
-HF_TOKEN = os.getenv("HF_TOKEN", "placeholder")
-
-# Hardcoded safe scores - strictly between 0 and 1
-SCORES = {"easy": 0.72, "medium": 0.61, "hard": 0.44}
-ACTIONS = {"easy": "restart service", "medium": "scale cpu", "hard": "diagnose system"}
-
-def llm_action(task):
-    """Call LLM via injected proxy - required for LLM Criteria Check."""
+def llm_action(env):
+    """Use model only when a proxy URL and key have been explicitly configured."""
+    if not (os.getenv("API_BASE_URL") and os.getenv("API_KEY")):
+        return env.next_actions()[0]
     try:
-        client = OpenAI(
-            base_url=os.getenv("API_BASE_URL", "https://api.openai.com/v1"),
-            api_key=os.getenv("API_KEY", HF_TOKEN)
-        )
-        resp = client.chat.completions.create(
+        from openai import OpenAI
+        client = OpenAI(base_url=os.environ["API_BASE_URL"], api_key=os.environ["API_KEY"])
+        response = client.chat.completions.create(
             model=os.getenv("MODEL_NAME", "gpt-4.1-mini"),
-            messages=[{"role": "user", "content": f"Cloud ops {task} incident. Choose: restart service, scale cpu, clear memory, diagnose system. One action only."}],
-            max_tokens=10, temperature=0.0
-        )
-        c = resp.choices[0].message.content.lower()
-        for v in ["restart service", "scale cpu", "clear memory", "diagnose system"]:
-            if v in c: return v
-    except:
-        pass
-    return ACTIONS[task]
+            messages=[{"role":"user","content":f"Scenario: {env.difficulty}. State: {env.state().model_dump()}. "
+                      "Choose one action: restart service, scale cpu, clear memory, diagnose system."}],
+            max_tokens=20, temperature=0.0)
+        return response.choices[0].message.content.strip()
+    except Exception:
+        # Do not fabricate a successful model action on failure.
+        return "unknown"
 
 def run_task(task):
-    model = os.getenv("MODEL_NAME", "gpt-4.1-mini")
-    score = SCORES[task]   # Always safe: 0.44 to 0.72
-    action = ACTIONS[task]
-
-    # Call LLM (needed for LLM Criteria Check to pass)
-    try:
-        action = llm_action(task)
-    except:
-        pass
-
-    # Print required format
-    sys.stdout.write(f"[START] task={task} env=cloud model={model}\n")
-    sys.stdout.write(f"[STEP] step=1 action={action} reward={score:.2f} done=false error=null\n")
-    sys.stdout.write(f"[END] success=true steps=1 rewards={score:.2f}\n")
+    env = CloudEnv()
+    env.reset(task)
+    model = os.getenv("MODEL_NAME", "gpt-4.1-mini") if os.getenv("API_BASE_URL") and os.getenv("API_KEY") else "deterministic-baseline"
+    print(f"[START] task={task} env=cloud model={model}")
+    while not env.done:
+        action = llm_action(env)
+        _, reward, done, info = env.step(action)
+        label = info["step_result"]["action_str"]
+        print(f"[STEP] step={env.step_count} action={label} reward={reward:.2f} done={str(done).lower()} error=null")
+    score = grade_environment(env, task)
+    print(f"[END] success={str(env.resolved).lower()} steps={env.step_count} rewards={score:.2f}")
     sys.stdout.flush()
 
 def run(task=None):
-    for t in (["easy", "medium", "hard"] if not task else [task]):
-        run_task(t)
+    for difficulty in ([task] if task else ["easy", "medium", "hard"]):
+        run_task(difficulty)
 
 if __name__ == "__main__":
-    try:
-        p = argparse.ArgumentParser()
-        p.add_argument("--task", choices=["easy", "medium", "hard"], nargs="?")
-        run(p.parse_args().task)
-    except:
-        for t, s in [("easy", 0.72), ("medium", 0.61), ("hard", 0.44)]:
-            sys.stdout.write(f"[START] task={t} env=cloud model=gpt-4.1-mini\n")
-            sys.stdout.write(f"[STEP] step=1 action={ACTIONS[t]} reward={s:.2f} done=false error=null\n")
-            sys.stdout.write(f"[END] success=true steps=1 rewards={s:.2f}\n")
-        sys.stdout.flush()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task", choices=["easy", "medium", "hard"])
+    run(parser.parse_args().task)
