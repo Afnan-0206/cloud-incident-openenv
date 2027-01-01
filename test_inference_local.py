@@ -1,35 +1,27 @@
-import subprocess
-import sys
+"""Offline inference tests. Run: python -m unittest test_inference_local"""
+import io
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from inference import run_task
+from environment import RECOVERY_ACTIONS
 
-print("Testing inference.py locally...\n")
+class InferenceTests(unittest.TestCase):
+    def test_baseline_reports_real_episode(self):
+        with patch.dict("os.environ", {}, clear=True):
+            for task, actions in RECOVERY_ACTIONS.items():
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    run_task(task)
+                lines = out.getvalue().splitlines()
+                self.assertEqual(len(lines), 2 + len(actions))
+                self.assertIn(f"success=true steps={len(actions)} rewards=0.99", lines[-1])
 
-for task in ["easy", "medium", "hard"]:
-    print(f"=== {task.upper()} ===")
-    result = subprocess.run(
-        [sys.executable, "inference.py", "--task", task],
-        capture_output=True,
-        text=True,
-        env={"API_BASE_URL": "https://Afnan02-cloud-env.hf.space"}
-    )
-    
-    print("STDOUT:")
-    for line in result.stdout.strip().split('\n'):
-        print(f"  {line}")
-        if line.startswith("[END]"):
-            # Extract rewards value
-            parts = line.split()
-            for part in parts:
-                if part.startswith("rewards="):
-                    val = float(part.split("=")[1])
-                    print(f"\n  >>> Reward value: {val}")
-                    if 0.0 < val < 1.0 and val not in [0.0, 1.0]:
-                        print("  >>> ✅ PASS")
-                    else:
-                        print(f"  >>> ❌ FAIL: {val} not in (0,1)")
-    
-    if result.stderr:
-        print("STDERR:", result.stderr[:200])
-    
-    print()
+    def test_bad_response_never_claims_success(self):
+        out=io.StringIO()
+        with patch("inference.llm_action", return_value="wrong"), redirect_stdout(out):
+            run_task("hard")
+        self.assertIn("success=false steps=10 rewards=0.01", out.getvalue().splitlines()[-1])
 
-print("Test complete!")
+if __name__ == "__main__":
+    unittest.main()

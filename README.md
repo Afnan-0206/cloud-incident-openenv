@@ -53,10 +53,14 @@ curl -X POST http://localhost:7860/step -H "Content-Type: application/json" -d '
 - [environment.py](environment.py): standalone environment implementation.
 - [grader.py](grader.py), [openenv.yaml](openenv.yaml): grader stubs and environment configuration.
 - [baseline.py](baseline.py), [inference.py](inference.py): example agent approaches.
-- [test_api.py](test_api.py): existing hosted API smoke script (not a complete local test suite).
+- [test_api.py](test_api.py): offline assertion-based engine/API recovery and parity tests. Run `python -m unittest discover -v` after installing requirements.
 
 ## Current limitations
 
 This is a deterministic demo, not a production incident-response service, and it never changes real servers. The API stores simulated episode state in process memory, so use a local instance for an isolated run. Its separate environment implementations and placeholder grading still need alignment before it can be described as a validated agent benchmark. The hosted smoke script currently targets a shared remote instance; prefer the local console/API for exploration.
 
 See [the benchmark alignment issue](https://github.com/Afnan-0206/cloud-incident-openenv/issues/1) for the next engineering milestones.
+
+### Simulator grading
+
+The local and HTTP entry points share one transition engine. Easy: restart service. Medium: scale cpu, clear memory. Hard: diagnose system, scale cpu, restart service, clear memory. Grades combine resolved state (55%), completed recovery actions (30%), and action correctness (15%), bounded to 0.01–0.99; missing or incompatible episode evidence receives 0.01. Repeated and invalid actions do not change state and lower action quality. `python inference.py` runs a deterministic offline baseline; an optional configured model proxy requires both `API_BASE_URL` and `API_KEY`. No model or hosted service is used by the test suite.
